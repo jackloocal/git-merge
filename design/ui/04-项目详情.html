@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GitFlow Manager · 04 项目详情</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg-app:#141619;--bg-layer:#1d2025;--bg-card:#23262c;--bg-hover:#2a2e35;--bg-active:#31363e;
+  --stroke:#33383f;--stroke-sub:#2a2e34;--t1:#e9ecf1;--t2:#a6adb8;--t3:#96a0ad;
+  --acc:#4c8dff;--acc-h:#6ba1ff;--acc-p:#3d7be8;--acc-solid:#2863c7;--acc-solid-h:#285fc4;--acc-solid-p:#2659b8;--ok:#3fb950;--warn:#d9a21b;--err:#ff8a7a;--err-solid:#d63c2e;--info:#58a6ff;--pur:#b98bf9;
+  --r-s:4px;--r-m:6px;--r-l:10px;
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",monospace;
+}
+html,body{height:100%}
+body{font-family:var(--font);font-size:13px;line-height:1.5;color:var(--t1);background:var(--bg-app);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+svg{flex:none}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ic.fill{fill:currentColor;stroke:none}
+.win{height:100vh;display:flex;flex-direction:column;min-width:1120px}
+.titlebar{height:40px;flex:none;display:flex;align-items:center;background:var(--bg-layer);border-bottom:1px solid var(--stroke-sub);padding-left:24px;padding-right:24px;gap:10px}
+.titlebar .app{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+.titlebar .app .ic{color:var(--acc)}
+.tspace{flex:1;height:100%}
+.tbtn{width:46px;height:40px;display:grid;place-items:center;color:var(--t2);border:0;background:transparent;cursor:pointer}
+.tbtn:hover{background:var(--bg-hover);color:var(--t1)}
+.tbtn.close:hover{background:#c42b1c;color:#fff}
+.shell{flex:1;display:flex;min-height:0}
+.nav{width:216px;flex:none;background:var(--bg-layer);border-right:1px solid var(--stroke-sub);padding:12px 16px 12px 24px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.navsec{font-size:12px;color:var(--t3);padding:12px 10px 6px;letter-spacing:.05em}
+.navitem{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:6px;color:var(--t2);cursor:pointer;border:0;background:transparent;text-align:left;width:100%;position:relative}
+.navitem:hover{background:var(--bg-hover);color:var(--t1)}
+.navitem.on{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--t1)}
+.navitem.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--acc)}
+.navfoot{margin-top:auto;padding:10px;border-top:1px solid var(--stroke-sub);color:var(--t3);font-size:12px}
+.content{flex:1;min-width:0;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;gap:14px}
+.statusbar{height:28px;flex:none;display:flex;align-items:center;gap:16px;padding:0 14px;border-top:1px solid var(--stroke-sub);background:var(--bg-layer);color:var(--t3);font-size:12px}
+.statusbar .ok{color:var(--ok)}
+.card{background:var(--bg-card);border:1px solid var(--stroke-sub);border-radius:8px;padding:16px}
+.card h3{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--stroke);background:var(--bg-hover);color:var(--t1);cursor:pointer;font-size:13px}
+.btn:hover{background:var(--bg-active);border-color:#3d434b}
+.btn.pri{background:var(--acc-solid);border-color:var(--acc-solid);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--acc-solid-h)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--t2)}
+.btn.ghost:hover{background:var(--bg-hover);color:var(--t1)}
+.btn.danger-ghost{background:transparent;border-color:transparent;color:var(--err)}
+.btn.danger-ghost:hover{background:color-mix(in srgb,var(--err) 12%,transparent)}
+.btn .ic{width:14px;height:14px}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.b-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:#5adc7c}
+.b-info{background:color-mix(in srgb,var(--info) 14%,transparent);color:#82bcff}
+.b-warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:#f5cb6b}
+.b-err{background:color-mix(in srgb,var(--err) 14%,transparent);color:#ffa198}
+.b-mut{background:var(--bg-active);color:#c6cdd6}
+.b-pur{background:color-mix(in srgb,var(--pur) 16%,transparent);color:#c9a8ff}
+.table{width:100%;border-collapse:collapse;font-size:13px}
+.table th{text-align:left;font-weight:500;color:var(--t3);font-size:12px;padding:8px 12px;border-bottom:1px solid var(--stroke);white-space:nowrap}
+.table td{padding:9px 12px;border-bottom:1px solid var(--stroke-sub);white-space:nowrap;vertical-align:middle}
+.mono{font-family:var(--mono);font-size:12px}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+.dim{color:var(--t3)}.muted{color:var(--t2)}.small{font-size:12px}
+.mt8{margin-top:8px}.mt12{margin-top:12px}.mt16{margin-top:16px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--stroke)}
+.tab{height:34px;padding:0 14px;border:0;background:transparent;color:var(--t2);cursor:pointer;font-size:13px;border-bottom:2px solid transparent}
+.tab:hover{color:var(--t1)}
+.tab.on{color:var(--t1);border-bottom-color:var(--acc)}
+.grid2{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:16px;align-items:start}
+.info{grid-template-columns:96px minmax(0,1fr)}
+.info .mono{overflow-wrap:anywhere}
+@media (max-width:1280px){.grid2{grid-template-columns:minmax(280px,340px) minmax(0,1fr)}.content{padding:16px 24px}}
+.info{display:grid;grid-template-columns:96px minmax(0,1fr);gap:9px 12px;font-size:13px;align-items:baseline}
+.info .k{color:var(--t3);font-size:12px}
+.commit{display:flex;gap:10px;padding:9px 4px;border-bottom:1px solid var(--stroke-sub);align-items:baseline}
+.commit:last-child{border-bottom:0}
+.commit .sha{font-family:var(--mono);font-size:12px;color:var(--info)}
+.commit .msg{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.commit .meta{color:var(--t3);font-size:12px;white-space:nowrap;margin-left:auto}
+.wfile{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:6px;font-family:var(--mono);font-size:12px;color:var(--t2)}
+.wfile:nth-child(odd){background:var(--bg-app)}
+.wfile .ic{color:var(--warn);width:13px;height:13px}
+::placeholder{color:var(--t2)}::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--bg-active);border-radius:5px;border:2px solid var(--bg-app)}
+::-webkit-scrollbar-thumb:hover{background:var(--stroke)}
+</style>
+<style id="gfm-ui-patch">
+
+/* ===== gfm-ui-patch · 评审修订（离线自包含，无外部资源） ===== */
+html{color-scheme:dark}
+select,option{background-color:var(--bg-app);color:var(--t1)}
+select option{background-color:var(--bg-layer);color:var(--t1)}
+:root{--focus-ring:0 0 0 2px var(--bg-app),0 0 0 4px var(--acc)}
+.btn:focus-visible,.tbtn:focus-visible,.navitem:focus-visible,.tab:focus-visible,.chip:focus-visible,.star:focus-visible,.cbx:focus-visible,.input:focus-visible,.select:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn:focus-visible{box-shadow:var(--focus-ring)}
+.navitem:focus-visible,.tbtn:focus-visible{outline-offset:-2px}
+.btn{min-height:32px}
+.btn.sm{min-height:26px}
+.tablewrap{overscroll-behavior:contain}
+.table td .mono,.pathcell,.probe .path{overflow-wrap:anywhere}
+.demo-corner{position:fixed;right:12px;bottom:32px;z-index:40;pointer-events:none;font-size:12px;color:var(--t3);background:color-mix(in srgb,var(--bg-card) 90%,transparent);border:1px solid var(--stroke-sub);border-radius:4px;padding:2px 8px}
+.demo-tag{font-size:12px;color:var(--t3);white-space:nowrap}
+.gfm-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.62);display:grid;place-items:center;padding:24px;z-index:80}
+.gfm-backdrop[hidden]{display:none}
+.gfm-dialog{width:min(600px,100%);max-height:calc(100vh - 48px);overflow:auto;background:var(--bg-layer);border:1px solid var(--stroke);border-radius:12px;box-shadow:0 18px 56px rgba(0,0,0,.6);display:flex;flex-direction:column}
+.gfm-dialog>header{display:flex;align-items:center;gap:10px;padding:16px 20px;font-size:15px;font-weight:600;border-bottom:1px solid var(--stroke-sub);flex:none}
+.gfm-dialog>header .ic{color:var(--acc)}
+.gfm-dialog>header .ic.warn{color:var(--warn)}
+.gfm-dialog>header .ic.err{color:var(--err)}
+.gfm-dialog .gfm-body{padding:16px 20px;display:flex;flex-direction:column;gap:12px;color:var(--t2);font-size:13px;overflow:auto}
+.gfm-dialog .gfm-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--stroke-sub);background:var(--bg-card);flex-wrap:wrap;flex:none}
+.gfm-dialog h4{font-size:12px;color:var(--t1);letter-spacing:.02em}
+.gfm-kv{display:grid;grid-template-columns:132px minmax(0,1fr);gap:6px 12px;font-size:12px}
+.gfm-kv .k{color:var(--t3)}
+.gfm-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--t2)}
+.gfm-callout{border:1px solid color-mix(in srgb,var(--info) 35%,transparent);background:color-mix(in srgb,var(--info) 8%,transparent);border-radius:6px;padding:8px 12px;font-size:12px;color:#9cc8ff}
+.gfm-callout.warn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent);color:#f0cd7c}
+.gfm-callout.err{border-color:color-mix(in srgb,var(--err) 40%,transparent);background:color-mix(in srgb,var(--err) 8%,transparent);color:#ffb3a8}
+.gfm-toast{position:fixed;right:20px;top:52px;z-index:95;max-width:420px;background:var(--bg-layer);border:1px solid var(--stroke);border-left:3px solid var(--acc);border-radius:6px;padding:10px 14px;font-size:12.5px;color:var(--t1);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.gfm-toast[hidden]{display:none}
+.gfm-typed{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none;font-family:var(--mono);font-size:12px;width:100%}
+.gfm-typed:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 25%,transparent)}
+.btn[disabled],.btn:disabled{opacity:.4;cursor:not-allowed}
+.actionbar{position:sticky;bottom:-1px;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--stroke-sub);border-radius:8px;background:color-mix(in srgb,var(--bg-layer) 95%,transparent);box-shadow:0 -8px 24px rgba(0,0,0,.22)}
+.selbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.selbar .num{font-family:var(--mono);color:var(--t1)}
+.row-selected{background:color-mix(in srgb,var(--acc) 7%,transparent)!important}
+@media (max-width:1400px){.content{padding:16px 24px}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+</style>
+<style id="gfm-interaction-layout">
+/* Shared inline rules: each screen remains independently usable from file://. */
+[hidden]{display:none!important}
+:root{--gfm-gap:10px;--gfm-radius:8px;--gfm-focus:var(--acc);--gfm-pad:24px}
+.win,.shell,.content,.content>*{min-width:0}.content{min-height:0}.content>*{flex-shrink:0}
+.navitem,.btn:is(a){text-decoration:none}.navitem{flex-shrink:0}
+.btn,.badge,.phase{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
+.btn{padding-block:4px;line-height:1.5}.btn.big{min-height:40px}.btn.xl{min-height:42px}.badge{min-height:20px;line-height:1.35;padding-block:2px}
+.row,.acts,.actionbar,.selbar,.statusbar,.tabs,.phases,.btnrow{flex-wrap:wrap}.row>*,.grid2>*,.grid-h>*,.gfm-kv>*,.info>*,.kv>*{min-width:0}
+.row>input[type=checkbox],.row>input[type=radio]{flex:none}.row>select,.row>input,.select,.input{max-width:100%}
+.content :is(.mono,.path,.pathcell,.wrapcell,.sub,.gfm-callout,.banner,.what,.tt),.gfm-dialog,.dlg,.probe,.log{overflow-wrap:anywhere}
+.banner{flex-wrap:wrap}.banner>.grow{flex:1 1 220px}.banner .btn{flex:none}
+.statusbar{height:auto;min-height:28px;row-gap:2px;padding-block:3px}.demo-tag{white-space:normal}
+.tablewrap{max-width:100%;min-width:0;overflow:auto;scrollbar-gutter:stable}.table td,.table th{overflow-wrap:anywhere}.tablewrap:focus-visible{outline-offset:-3px}
+.actionbar{position:static}.gfm-dialog,.dlg{min-width:0}.gfm-dialog{overflow:hidden}.gfm-dialog.wide{width:min(760px,100%)}
+.gfm-dialog h2{font-size:15px;font-weight:600}.gfm-dialog .gfm-body,.dlg>.body{min-height:0;overflow:auto;scroll-padding:12px;overscroll-behavior:contain}.gfm-dialog .gfm-foot,.dlg>footer{flex-wrap:wrap}
+.gfm-dialog .gfm-kv{grid-template-columns:minmax(86px,126px) minmax(0,1fr)}.gfm-toast{max-width:min(420px,calc(100% - 40px))}
+.gfm-typed:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--gfm-focus);outline-offset:2px}
+.safety-mono{overflow-wrap:anywhere;word-break:normal;user-select:text}.safety-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.safety-list{display:grid;gap:8px}.safety-list>article,.safety-item{padding:10px 12px;border:1px solid var(--stroke-sub);border-radius:var(--gfm-radius);background:var(--bg-app);min-width:0}
+.safety-list h3{margin-bottom:6px}.safety-field{display:grid;gap:5px}.safety-fields{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.safety-fields>.safety-field{flex:1 1 150px;min-width:0}
+.safety-stack{display:grid;gap:12px;min-width:0}.empty-note{padding:20px 14px;text-align:center;color:var(--t2)}
+.mode-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mode-row label{display:inline-flex;align-items:center;gap:6px}.safety-buttons{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.safety-buttons .btn{flex:none}
+.gfm-dialog .tablewrap{max-height:230px}.demo-corner{max-width:calc(100% - 24px);z-index:81}
+body:has([data-gfm-dialog]:not([hidden])) .demo-corner{display:none!important}
+@media(max-width:1120px){.gfm-dialog{max-height:calc(100dvh - 32px)}.gfm-backdrop{padding:16px}.grid-h .opi{flex-wrap:wrap}.btn.big{padding-inline:14px}.badge{line-height:1.5}}
+@media(max-width:950px){.win{min-width:0}.nav{width:148px;padding-inline:12px}.safety-grid,.content>.grid2,.content>.grid-h{grid-template-columns:minmax(0,1fr)}.content{padding-inline:16px}.flowline{flex-wrap:wrap}}
+@media(max-width:620px){.shell{flex-direction:column}.nav{width:100%;flex-direction:row;overflow:auto;padding:4px 8px;gap:4px}.navitem{width:auto;white-space:nowrap}.navsec,.navfoot{display:none}.titlebar{padding-inline:12px}.content>.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.content{padding-inline:12px}.gfm-dialog .gfm-kv{grid-template-columns:minmax(70px,92px) minmax(0,1fr)}}
+</style>
+<style id="gfm-clip-polish">.shell{overflow:hidden}.content{overflow:auto;contain:paint;padding-bottom:24px}.content .badge,.content .opi,.content .qk{line-height:1.5}.statusbar{position:relative;z-index:10}.statusbar>span{min-width:0;overflow-wrap:anywhere}</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true"><defs>
+<symbol id="i-logo" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="i-branch" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-merge" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 15a6 6 0 0 0-6-6H6"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 17V3"/><path d="m6 9 6-6 6 6"/><path d="M4 21h16"/></symbol>
+<symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-sq" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></symbol>
+</defs></svg>
+
+<div class="win">
+  <header class="titlebar">
+    <div class="app"><svg class="ic" aria-hidden="true"><use href="#i-logo"/></svg>GitFlow Manager</div>
+    <div class="tspace"></div>
+    <button class="tbtn" aria-label="最小化"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-minus"/></svg></button>
+    <button class="tbtn" aria-label="最大化"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-sq"/></svg></button>
+    <button class="tbtn close" aria-label="关闭"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-x"/></svg></button>
+  </header>
+
+  <div class="shell">
+    <nav class="nav">
+      <div class="navsec">工作区</div>
+      <a class="navitem on" href="03-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86.html" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg>项目管理</a>
+      <a class="navitem" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html"><svg class="ic" aria-hidden="true"><use href="#i-branch"/></svg>分支管理</a>
+      <div class="navsec">批量操作</div>
+      <a class="navitem" href="08-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6.html"><svg class="ic" aria-hidden="true"><use href="#i-merge"/></svg>批量合并</a>
+      <a class="navitem" href="09-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4.html"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>批量删除</a>
+      <div class="navsec">记录</div>
+      <a class="navitem" href="10-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2%E4%B8%8E%E8%BF%9B%E5%BA%A6%E7%BB%93%E6%9E%9C.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>操作历史</a>
+      <a class="navitem" href="11-%E8%AE%BE%E7%BD%AE.html"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg>设置</a>
+      <div class="navfoot">v1.0.0 · 24 个项目</div>
+    </nav>
+
+    <main class="content">
+      <div class="row small">
+        <a class="btn ghost sm" href="03-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86.html" ><svg class="ic" aria-hidden="true"><use href="#i-chev-l"/></svg>返回列表</a>
+        <span class="dim">项目管理 / 项目详情</span>
+      </div>
+
+      <div class="row" style="gap:14px">
+        <div class="grow">
+          <div class="row" style="gap:12px">
+            <h1 style="font-size:20px;font-weight:600">order-service</h1>
+            <span class="badge b-info"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-branch"/></svg>develop</span>
+            <span class="badge b-warn">领先 origin/develop 2 个提交</span>
+            <span class="badge b-warn" id="detail-badge">工作区不干净</span>
+          </div>
+          <div class="dim small mt8 mono">D:\Projects\order-service · 添加于 2026-09-02 · 上次刷新 今天 10:24</div>
+        </div>
+        <div class="row">
+          <button class="btn" id="detail-fetch" data-sim="仅模拟受控 Fetch；不访问远端或清理跟踪引用。"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>模拟 Fetch</button>
+          <button class="btn" id="detail-push" disabled title="此项目详情不授权直接推送"><svg class="ic" aria-hidden="true"><use href="#i-up"/></svg>推送</button>
+          <button class="btn pri" id="detail-merge" data-next="06-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6.html" disabled aria-describedby="detail-state"><svg class="ic" aria-hidden="true"><use href="#i-merge"/></svg>审阅合并</button>
+          <a class="btn" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html" ><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>查看分支策略</a>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="项目详情视图">
+        <button class="tab on" role="tab" id="tab-overview" aria-controls="detail-overview" aria-selected="true" data-panel="overview">概览</button>
+        <button class="tab" role="tab" id="tab-local" aria-controls="detail-local" aria-selected="false" tabindex="-1" data-panel="local">本地分支（7）</button>
+        <button class="tab" role="tab" id="tab-remote" aria-controls="detail-remote" aria-selected="false" tabindex="-1" data-panel="remote">远程缓存（5）</button>
+        <button class="tab" role="tab" id="tab-commits" aria-controls="detail-commits" aria-selected="false" tabindex="-1" data-panel="commits">提交记录</button>
+        <button class="tab" role="tab" id="tab-worktree" aria-controls="detail-worktree" aria-selected="false" tabindex="-1" data-panel="worktree">工作区</button>
+      </div>
+      <div class="row"><label class="row small"><input class="cbx" id="detail-clean" type="checkbox">模拟工作区已严格清理</label><p class="dim small grow" id="detail-state" role="status">有未跟踪文件，阻断合并及本地应用；不会自动 stash、clean 或 checkout。</p></div>
+      <div class="grid2" id="detail-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card">
+            <h3>仓库信息</h3>
+            <div class="info mt12">
+              <span class="k">仓库路径</span><span class="mono">D:\Projects\order-service</span>
+              <span class="k">远程仓库</span><span class="mono">origin → https://git.example.test/team/order-service.git</span>
+              <span class="k">默认分支</span><span class="mono">master（远端受保护）</span>
+              <span class="k">同步状态</span><span class="row"><span class="badge b-warn">develop 领先 2</span><span class="badge b-warn">master 落后远端 2</span></span>
+              <span class="k">Worktree</span><span>主工作区检出 develop；1 个链接 Worktree 检出 master。应用互斥不能排除 IDE / 终端写入。</span>
+              <span class="k">仓库类型</span><span>常规仓库 · 完整历史（非浅克隆）· 非裸仓库</span>
+              <span class="k">远端写入门禁</span><span class="row"><span class="badge b-warn">待操作绑定</span><span class="dim small">仅已验证的仓库／实际端点／传输／接收组合可审阅写入</span></span>
+              <span class="k">本地待应用</span><span class="row"><span class="badge b-mut">无</span><span class="dim small">本地无外部排他证明；合并后仅保留结果锚点，不执行 CAS 或自动应用。</span></span>
+              <span class="k">本地分支</span><span>示例快照 7 个</span>
+              <span class="k">远程分支</span><span>跟踪缓存 5 个（origin）</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row">
+              <h3 class="grow">工作区状态</h3>
+              <span class="badge b-warn" id="detail-workbadge">严格干净检查未通过</span>
+            </div>
+            <div class="mt12" id="detail-dirty">
+              <div class="row small"><span class="badge b-mut">未跟踪</span><span class="mono">notes/local-sandbox.md</span><span class="dim">未纳入版本控制 · 阻断合并</span></div>
+              <div class="row small mt8"><span class="badge b-mut">未跟踪</span><span class="mono">tmp/perf-report.csv</span><span class="dim">未纳入版本控制 · 阻断合并</span></div>
+            </div>
+            <p class="dim mt12" style="font-size:14px;line-height:1.6">当前示例没有暂存、未暂存、子模块修改、进行中的操作或锁。未跟踪文件仍必须由用户处置。</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <h3 class="grow">最近提交（develop）</h3>
+            <button class="btn ghost small" id="list-commits">查看全部</button>
+          </div>
+          <div class="mt8">
+            <div class="commit"><span class="sha">f3a9c21</span><span class="msg grow">修复订单金额精度：统一使用 Decimal 处理</span><span class="meta">李工 · 3 小时前</span></div>
+            <div class="commit"><span class="sha">e2b77c0</span><span class="msg grow">feature: 支持批量导出订单 Excel</span><span class="meta">陈晨 · 昨天</span></div>
+            <div class="commit"><span class="sha">d918a5b</span><span class="msg grow">Merge branch 'hotfix/refund-status' into develop</span><span class="meta">李工 · 昨天</span></div>
+            <div class="commit"><span class="sha">c55e102</span><span class="msg grow">refactor: 抽取订单状态机公共模块</span><span class="meta">王倩 · 3 天前</span></div>
+            <div class="commit"><span class="sha">b7f4d88</span><span class="msg grow">chore: 升级 rust-toolchain 至 1.85</span><span class="meta">李工 · 4 天前</span></div>
+            <div class="commit"><span class="sha">a03cc15</span><span class="msg grow">test: 补充退款流程边界用例</span><span class="meta">王倩 · 5 天前</span></div>
+          </div>
+        </div>
+      </div>
+    <section class="card safety-stack" role="tabpanel" aria-labelledby="tab-local" id="detail-local" tabindex="0" hidden><h3>本地分支与检出占用</h3><p>主工作区：develop · 链接 Worktree：master · 普通仓库无外部排他。</p><a class="btn" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html" >查看完整分支列表</a></section>
+<section class="card safety-stack" role="tabpanel" aria-labelledby="tab-remote" id="detail-remote" tabindex="0" hidden><h3>远程跟踪缓存</h3><p>origin · 最近 Fetch 10:24；缓存不授权写入。</p><a class="btn" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html" >查看远程分支与门禁</a></section>
+<section class="card safety-stack" role="tabpanel" aria-labelledby="tab-commits" id="detail-commits" tabindex="0" hidden><h3>develop · 最近提交（示例）</h3><div id="detail-commits-list"></div></section>
+<section class="card safety-stack" role="tabpanel" aria-labelledby="tab-worktree" id="detail-worktree" tabindex="0" hidden><h3>主／链接 Worktree</h3><div class="gfm-kv"><span class="k">主工作区</span><span><code class="mono safety-mono">D:\Projects\order-service</code> · develop</span><span class="k">链接 Worktree</span><span><code class="mono safety-mono">D:\Projects\worktrees\order-master</code> · master</span><span class="k">本地写入</span><span>占用 / 无外部排他，均阻断用户分支更新。</span><span class="k">严格干净</span><span><span id="detail-worktree-check"></span></span></div></section>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <span class="demo-tag">示例数据 · 项目详情 · 不执行真实 Git</span>
+    <span class="ok">Git 2.45.1.windows.1</span>
+    <span>数据库正常</span>
+    <span style="margin-left:auto">GitFlow Manager v1.0.0</span>
+  </footer>
+</div>
+
+<script id="gfm-sim">
+/* Offline demo: no Git, network calls, storage, or file writes. */
+(() => {
+  const q = (s, root = document) => root.querySelector(s);
+  const all = (s, root = document) => [...root.querySelectorAll(s)];
+  const dialogs = all('[data-gfm-dialog]');
+  const focusables = 'a[href],button:not(:disabled),input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])';
+  let active, trigger, inerted = [];
+  const candidates = d => all(focusables, d).filter(el => el.getClientRects().length && !el.closest('[inert]'));
+  function setBackground(d) {
+    inerted = [];
+    for (let el = d; el && el !== document.body; el = el.parentElement) {
+      for (const other of el.parentElement.children) {
+        if (other !== el && !other.inert && !other.matches('script,style,#gfm-toast,.demo-corner')) {
+          other.inert = true; inerted.push(other);
+        }
+      }
+    }
+  }
+  function valid(d) {
+    return all('[data-typed-confirm]', d).every(i => i.value === i.dataset.typedConfirm)
+      && all('[data-ack]', d).every(i => i.checked);
+  }
+  function syncDialog(d) {
+    if (!d) return;
+    for (const b of all('[data-confirm]', d)) b.disabled = !valid(d) || d.dataset.blocked === 'true';
+  }
+  function openDialog(id, from) {
+    const d = typeof id === 'string' ? document.getElementById(id) : id;
+    if (!d || !d.matches('[data-gfm-dialog]') || active) return false;
+    const event = new CustomEvent('gfm:beforeopen', {cancelable:true, detail:{trigger:from}});
+    if (!d.dispatchEvent(event)) return false;
+    trigger = from || document.activeElement; active = d;
+    for (const i of all('[data-typed-confirm]', d)) i.value = '';
+    for (const i of all('[data-ack]', d)) i.checked = false;
+    syncDialog(d); d.hidden = false;
+    setBackground(d);
+    const body = q('.gfm-body,.body', d); if (body) body.scrollTop = 0;
+    (q('[data-autofocus]', d) || q('[data-close]',d) || candidates(d)[0] || q('[role=dialog]',d)).focus({preventScroll:true});
+    return true;
+  }
+  function closeDialog() {
+    if (!active) return;
+    const d = active;
+    const fallback = d.dataset.return;
+    if (fallback) { location.assign(fallback); return; }
+    d.hidden = true; active = null;
+    for (const el of inerted) el.inert = false;
+    inerted = [];
+    for (const i of all('[data-typed-confirm]', d)) i.value = '';
+    for (const i of all('[data-ack]', d)) i.checked = false;
+    syncDialog(d);
+    if (trigger?.isConnected && !trigger.disabled) trigger.focus({preventScroll:true});
+    trigger = null;
+  }
+  const live = document.createElement('div');
+  live.id='gfm-toast'; live.className='gfm-toast'; live.setAttribute('role','status'); live.hidden=true;
+  document.body.append(live);
+  let timer;
+  function toast(msg) {
+    live.hidden=false; live.textContent=msg;
+    clearTimeout(timer); timer=setTimeout(() => { live.hidden=true; live.textContent=''; },4200);
+  }
+  const scope = el => el.closest('[data-sel-scope]') || document;
+  const boxes = root => all('[data-row-check]:not(:disabled)',root).filter(el => !el.closest('[hidden]'));
+  function refreshSelection() {
+    all('[data-count-selected]').forEach(el => { el.textContent=boxes(scope(el)).filter(x=>x.checked).length; });
+    all('[data-select-all], [data-select-invert]').forEach(b => {
+      const items=boxes(scope(b)); b.disabled=!items.length;
+      if(b.hasAttribute('data-select-all')) b.setAttribute('aria-pressed',String(!!items.length&&items.every(x=>x.checked)));
+    });
+    all('[data-row-check]').forEach(c => c.closest('tr')?.classList.toggle('row-selected',c.checked && !c.disabled));
+    document.dispatchEvent(new Event('gfm:selection'));
+  }
+  document.addEventListener('input', e => { if (e.target.closest('[data-gfm-dialog]')) syncDialog(active); });
+  document.addEventListener('change', e => { if (e.target.matches('[data-row-check]')) refreshSelection(); if(e.target.closest('[data-gfm-dialog]')) syncDialog(active); });
+  document.addEventListener('click', e => {
+    const b=e.target.closest('button,a'); if(!b||b.disabled) return;
+    if(active && !active.contains(b)) { e.preventDefault(); return; }
+    if(b.hasAttribute('data-open')) {e.preventDefault();openDialog(b.dataset.open,b);return;}
+    if(b.hasAttribute('data-confirm') && (!active || !valid(active) || active.dataset.blocked==='true')) {e.preventDefault();return;}
+    if(b.matches('[data-select-all],[data-select-invert]')) {
+      e.preventDefault(); const items=boxes(scope(b)), next=!items.every(x=>x.checked);
+      items.forEach(c=>c.checked=b.hasAttribute('data-select-invert')?!c.checked:next);
+      refreshSelection();return;
+    }
+    if(b.hasAttribute('data-sim')) {e.preventDefault();toast(b.dataset.sim || '仅为原型演示，未执行真实操作。');}
+    if(b.hasAttribute('data-close')) {e.preventDefault();closeDialog();return;}
+    if(b.hasAttribute('data-next')) {e.preventDefault();location.assign(b.dataset.next);}
+  });
+  document.addEventListener('keydown',e=>{
+    if(!active) {
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f') {const f=q('.search input:not(:disabled)');if(f){e.preventDefault();f.focus();}}
+      return;
+    }
+    if(e.key==='Escape'){e.preventDefault();closeDialog();return;}
+    if(e.key!=='Tab')return;
+    const f=candidates(active);
+    if(!f.length){e.preventDefault();return;}
+    const n=f.indexOf(document.activeElement);
+    if(n<0 || (e.shiftKey ? n===0 : n===f.length-1)){e.preventDefault();(e.shiftKey?f.at(-1):f[0]).focus();}
+  });
+  document.addEventListener('focusin',e=>{if(active&&!active.contains(e.target))(candidates(active)[0]||q('[role=dialog]',active)).focus();});
+  for(const el of all('.tablewrap,.log,.oplist')) {
+    if(!el.hasAttribute('tabindex')) el.tabIndex=0;
+    if(!el.hasAttribute('aria-label')) el.setAttribute('aria-label',el.matches('.log')?'可滚动日志':el.matches('.oplist')?'可滚动历史记录':'可滚动表格');
+  }
+  for (const el of all('.tbtn')) {el.disabled=true;el.title='原型不控制系统窗口';}
+  window.gfm={openDialog, closeDialog, toast, refreshSelection};
+  window.gfmToast=toast;
+  refreshSelection();
+  const initial=dialogs.find(d=>d.hasAttribute('data-initial-dialog'));
+  if(initial) openDialog(initial);
+})();
+</script>
+
+<script>
+(() => {
+const $=id=>document.getElementById(id), tabs=[...document.querySelectorAll('[role=tab]')];
+function show(tab,focus=true){for(const t of tabs){const active=t===tab;t.setAttribute('aria-selected',String(active));t.classList.toggle('on',active);t.tabIndex=active?0:-1;$(t.getAttribute('aria-controls')).hidden=!active;}if(focus)tab.focus();}
+for(const t of tabs){t.addEventListener('click',()=>show(t,false));t.addEventListener('keydown',e=>{const i=tabs.indexOf(t),n=tabs.length;const options={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1};if(e.key in options){e.preventDefault();show(tabs[options[e.key]]);}});}
+for(const c of document.querySelectorAll('.commit'))$('detail-commits-list').append(c.cloneNode(true));
+$('list-commits').addEventListener('click',()=>show($('tab-commits')));
+function clean(){const ok=$('detail-clean').checked;$('detail-merge').disabled=!ok;$('detail-dirty').hidden=ok;
+ $('detail-badge').textContent=ok?'工作区干净':'工作区不干净';$('detail-badge').className='badge '+(ok?'b-ok':'b-warn');
+ $('detail-workbadge').textContent=ok?'严格干净检查通过（模拟）':'严格干净检查未通过';$('detail-workbadge').className=$('detail-badge').className;
+ $('detail-worktree-check').textContent=ok?'干净（模拟） · 目标检出仍阻断本地写。':'不干净 · 两个未跟踪文件；阻断合并及本地应用。';
+ $('detail-state').textContent=ok?'可进入隔离准备；目标检出及缺少外部排他仍阻断本地写。直接推送没有冻结目标，因此禁用。':'有未跟踪文件，阻断合并及本地应用；不会自动 stash、clean 或 checkout。';}
+$('detail-clean').addEventListener('change',clean);clean();
+})();
+</script>
+</body>
+</html>

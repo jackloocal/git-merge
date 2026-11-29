@@ -1,0 +1,2371 @@
+// GitFlow Manager — native Slint UI (dark theme).
+// 与 design/ui/*.html 及 docs/06 设计令牌 1:1 同源。页面只呈现状态；所有决策在 Rust 侧完成。
+import { LineEdit, ComboBox, ScrollView, ListView, Palette } from "std-widgets.slint";
+
+export enum Page {
+    Onboarding, Overview, Projects, ProjectDetail, Branches, SingleMerge,
+    QuickMerge, BatchMerge, BatchDelete, History, Settings, Recovery,
+}
+
+export struct ProjectItem {
+    id: int,
+    name: string,
+    path: string,
+    status: string,
+    status-label: string,
+    favorite: bool,
+    branch: string,
+    remote: string,
+    local-count: string,
+    remote-count: string,
+    dirty: string,
+    head-oid: string,
+    last-commit: string,
+    batch-selected: bool,
+}
+
+export struct RootItem {
+    id: int,
+    path: string,
+    depth: string,
+    project-count: string,
+}
+
+export struct TxItem {
+    id: string,
+    project: string,
+    phase: string,
+    effect: string,
+    observation: string,
+    local: string,
+    cleanup: string,
+    target: string,
+    result-ref: string,
+}
+
+export struct BranchItem {
+    name: string,
+    oid: string,
+    kind: string,
+    checked: bool,
+    gone: bool,
+}
+
+export struct OpItem {
+    id: string,
+    project: string,
+    op-type: string,
+    status: string,
+    detail: string,
+}
+
+export struct BatchRowItem {
+    seq: string,
+    project: string,
+    state: string,
+    detail: string,
+}
+
+// 设计令牌（与 design/ui/02-主界面.html :root 一致）
+export global Theme {
+    in property <color> bg-app: #141619;
+    in property <color> bg-layer: #1d2025;
+    in property <color> bg-card: #23262c;
+    in property <color> bg-hover: #2a2e35;
+    in property <color> bg-active: #31363e;
+    in property <color> bg-log: #121417;
+    in property <color> stroke: #33383f;
+    in property <color> stroke-sub: #2a2e34;
+    in property <color> t1: #e9ecf1;
+    in property <color> t2: #a6adb8;
+    in property <color> t3: #96a0ad;
+    in property <color> acc: #4c8dff;
+    in property <color> acc-h: #6ba1ff;
+    in property <color> acc-solid: #2863c7;
+    in property <color> acc-solid-h: #285fc4;
+    in property <color> acc-solid-p: #2659b8;
+    in property <color> ok: #3fb950;
+    in property <color> ok-fg: #5adc7c;
+    in property <color> ok-bg: rgba(63, 185, 80, 0.14);
+    in property <color> info: #58a6ff;
+    in property <color> info-fg: #82bcff;
+    in property <color> info-bg: rgba(88, 166, 255, 0.14);
+    in property <color> warn: #d9a21b;
+    in property <color> warn-fg: #f5cb6b;
+    in property <color> warn-bg: rgba(217, 162, 27, 0.16);
+    in property <color> err: #ff8a7a;
+    in property <color> err-fg: #ffa198;
+    in property <color> err-bg: rgba(255, 138, 122, 0.14);
+    in property <color> err-solid: #d63c2e;
+    in property <color> pur: #b98bf9;
+    in property <color> pur-fg: #c9a8ff;
+    in property <color> pur-bg: rgba(185, 139, 249, 0.16);
+}
+
+// 统一线性矢量图标（24x24 viewBox，与设计稿 SVG 一致）
+component Icon inherits Rectangle {
+    in property <string> name;
+    in property <color> tint: Theme.t2;
+    in property <length> size: 16px;
+    in property <length> stroke-w: 1.7px;
+    width: root.size;
+    height: root.size;
+    background: transparent;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.tint;
+        stroke-width: root.stroke-w;
+        stroke-line-cap: round;
+        commands:
+            root.name == "logo" || root.name == "branch" ? "M 6 3 L 6 15 M 18 3 A 3 3 0 1 0 18 9 A 3 3 0 1 0 18 3 M 6 15 A 3 3 0 1 0 6 21 A 3 3 0 1 0 6 15 M 18 9 A 9 9 0 0 1 9 18" :
+            root.name == "home" ? "M 3 3 H 10 V 10 H 3 Z M 14 3 H 21 V 10 H 14 Z M 3 14 H 10 V 21 H 3 Z M 14 14 H 21 V 21 H 14 Z" :
+            root.name == "folder" ? "M 20 20 A 2 2 0 0 0 22 18 V 8 A 2 2 0 0 0 20 6 H 12.1 A 2 2 0 0 1 10.41 5.1 L 9.6 3.9 A 2 2 0 0 0 7.93 3 H 4 A 2 2 0 0 0 2 5 V 18 A 2 2 0 0 0 4 20 Z" :
+            root.name == "detail" ? "M 14 2 H 6 A 2 2 0 0 0 4 4 V 20 A 2 2 0 0 0 6 22 H 18 A 2 2 0 0 0 20 20 V 8 Z M 14 2 V 8 H 20 M 9 13 L 7 15 L 9 17 M 15 13 L 17 15 L 15 17" :
+            root.name == "merge" ? "M 18 15 A 3 3 0 1 0 18 21 A 3 3 0 1 0 18 15 M 6 3 A 3 3 0 1 0 6 9 A 3 3 0 1 0 6 3 M 6 9 V 21 M 18 15 A 6 6 0 0 0 12 9 H 6" :
+            root.name == "zap" ? "M 13 2 L 3 14 H 12 L 11 22 L 21 10 H 12 Z" :
+            root.name == "layers" ? "M 12 2 L 2 7 L 12 12 L 22 7 Z M 2 12 L 12 17 L 22 12 M 2 17 L 12 22 L 22 17" :
+            root.name == "trash" ? "M 3 6 H 21 M 19 6 V 20 A 2 2 0 0 1 17 22 H 7 A 2 2 0 0 1 5 20 V 6 M 8 6 V 4 A 2 2 0 0 1 10 2 H 14 A 2 2 0 0 1 16 4 V 6" :
+            root.name == "history" ? "M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3 M 12 7 V 12 L 15 14" :
+            root.name == "gear" ? "M 12 9 A 3 3 0 1 0 12 15 A 3 3 0 1 0 12 9 M 12 2 V 5 M 12 19 V 22 M 4.93 4.93 L 7.05 7.05 M 16.95 16.95 L 19.07 19.07 M 2 12 H 5 M 19 12 H 22 M 4.93 19.07 L 7.05 16.95 M 16.95 7.05 L 19.07 4.93" :
+            root.name == "shield" ? "M 12 22 C 12 22 20 18 20 12 V 5 L 12 2 L 4 5 V 12 C 4 18 12 22 12 22 Z" :
+            root.name == "refresh" ? "M 21 12 A 9 9 0 1 1 18.36 5.64 L 21 8 M 21 3 V 8 H 16" :
+            root.name == "plus" ? "M 12 5 V 19 M 5 12 H 19" :
+            root.name == "search" ? "M 11 4 A 7 7 0 1 0 11 18 A 7 7 0 1 0 11 4 M 16.5 16.5 L 21 21" :
+            root.name == "arrow" ? "M 5 12 H 19 M 13 6 L 19 12 L 13 18" :
+            root.name == "back" ? "M 19 12 H 5 M 11 18 L 5 12 L 11 6" :
+            root.name == "check" ? "M 20 6 L 9 17 L 4 12" :
+            root.name == "warn" ? "M 10.29 3.86 L 1.82 18 A 2 2 0 0 0 3.55 21 H 20.45 A 2 2 0 0 0 22.18 18 L 13.71 3.86 A 2 2 0 0 0 10.29 3.86 Z M 12 9 V 13 M 12 17 H 12.01" :
+            "M 12 2 L 15.09 8.26 L 22 9.27 L 17 14.14 L 18.18 21.02 L 12 17.77 L 5.82 21.02 L 7 14.14 L 2 9.27 L 8.91 8.26 Z";
+    }
+}
+
+component GButton inherits Rectangle {
+    in property <string> text;
+    in property <string> kind: "default"; // "default" | "pri" | "ghost" | "danger"
+    in property <string> icon: "";
+    in property <bool> enabled: true;
+    callback clicked;
+
+    height: 32px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 6px;
+    border-width: kind == "ghost" ? 0px : 1px;
+    border-color: kind == "pri" ? Theme.acc-solid :
+                  kind == "danger" ? Theme.err-solid :
+                  Theme.stroke;
+    background:
+        !enabled ? (kind == "ghost" ? transparent : Theme.bg-hover) :
+        kind == "pri" ? (ta.pressed ? Theme.acc-solid-p : (ta.has-hover ? Theme.acc-solid-h : Theme.acc-solid)) :
+        kind == "danger" ? (ta.pressed ? #a92d22 : (ta.has-hover ? #e04a3c : Theme.err-solid)) :
+        kind == "ghost" ? (ta.has-hover ? Theme.bg-hover : transparent) :
+        (ta.pressed ? Theme.bg-hover : (ta.has-hover ? Theme.bg-active : Theme.bg-hover));
+    opacity: enabled ? 1.0 : 0.45;
+
+    HorizontalLayout {
+        padding-left: kind == "ghost" ? 10px : 14px;
+        padding-right: kind == "ghost" ? 10px : 14px;
+        spacing: 7px;
+        alignment: center;
+        if (root.icon != "") : VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                size: 14px;
+                tint: (kind == "pri" || kind == "danger") ? white : (kind == "ghost" ? Theme.t2 : Theme.t1);
+            }
+        }
+        Text {
+            text: root.text;
+            color: (kind == "pri" || kind == "danger") ? white : (kind == "ghost" ? (ta.has-hover ? Theme.t1 : Theme.t2) : Theme.t1);
+            font-size: 13px;
+            font-weight: kind == "pri" ? 600 : 400;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Badge inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "mut"; // "ok" | "info" | "warn" | "err" | "pur" | "mut"
+    height: 22px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 4px;
+    background:
+        tone == "ok" ? Theme.ok-bg :
+        tone == "info" ? Theme.info-bg :
+        tone == "warn" ? Theme.warn-bg :
+        tone == "err" ? Theme.err-bg :
+        tone == "pur" ? Theme.pur-bg :
+        Theme.bg-active;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+            color:
+                tone == "ok" ? Theme.ok-fg :
+                tone == "info" ? Theme.info-fg :
+                tone == "warn" ? Theme.warn-fg :
+                tone == "err" ? Theme.err-fg :
+                tone == "pur" ? Theme.pur-fg :
+                #c6cdd6;
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    callback clicked;
+    height: 26px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: active ? Theme.acc : Theme.stroke;
+    background: active ? rgba(76, 141, 255, 0.16) : (ta.has-hover ? Theme.bg-hover : transparent);
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            color: active ? Theme.t1 : Theme.t2;
+            font-weight: active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component GCheckBox inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <string> label: "";
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    height: 22px;
+    background: transparent;
+    opacity: enabled ? 1.0 : 0.45;
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: checked ? Theme.acc : Theme.stroke;
+                background: checked ? Theme.acc-solid : Theme.bg-app;
+                if (checked) : Icon { name: "check"; size: 12px; stroke-w: 2.2px; tint: white; x: 2px; y: 2px; }
+            }
+        }
+        if (root.label != "") : Text {
+            text: root.label;
+            color: Theme.t1;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+component NavButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> active;
+    in property <Page> target;
+    callback navigate(Page);
+    height: 36px;
+    background: active ? rgba(76, 141, 255, 0.16) : (ta.has-hover ? Theme.bg-hover : transparent);
+    border-radius: 6px;
+    HorizontalLayout {
+        padding-left: 0px;
+        padding-right: 10px;
+        spacing: 9px;
+        Rectangle {
+            width: 3px;
+            height: 20px;
+            y: 8px;
+            background: active ? Theme.acc : transparent;
+            border-radius: 2px;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; size: 16px; tint: active ? Theme.acc : (ta.has-hover ? Theme.t1 : Theme.t2); }
+        }
+        Text {
+            text: root.label;
+            color: active ? Theme.t1 : (ta.has-hover ? Theme.t1 : Theme.t2);
+            font-size: 13px;
+            font-weight: active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.navigate(target); }
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.bg-card;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.stroke-sub;
+}
+
+component Callout inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "info"; // "info" | "warn" | "err"
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: tone == "warn" ? rgba(217, 162, 27, 0.40) : (tone == "err" ? rgba(255, 138, 122, 0.40) : rgba(88, 166, 255, 0.35));
+    background: tone == "warn" ? rgba(217, 162, 27, 0.08) : (tone == "err" ? rgba(255, 138, 122, 0.08) : rgba(88, 166, 255, 0.08));
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 12px; padding-top: 9px; padding-bottom: 9px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 2px;
+            Icon {
+                name: tone == "warn" || tone == "err" ? "warn" : "shield";
+                size: 15px;
+                tint: tone == "warn" ? Theme.warn-fg : (tone == "err" ? Theme.err-fg : Theme.info-fg);
+            }
+        }
+        Text {
+            text: root.text;
+            color: tone == "warn" ? #f0cd7c : (tone == "err" ? #ffb3a8 : #9cc8ff);
+            font-size: 12px;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+component QuickActionCard inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    in property <string> icon;
+    callback clicked;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.acc : Theme.stroke-sub;
+    background: ta.has-hover ? Theme.bg-hover : Theme.bg-app;
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; size: 17px; tint: Theme.acc; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.title; color: Theme.t1; font-size: 13px; font-weight: 600; }
+            Text { text: root.desc; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { name: "arrow"; size: 15px; tint: ta.has-hover ? Theme.acc : Theme.t3; }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 通用组合选择：单框搜索 + 右侧箭头。选中回显由外部 combo-text 控制；
+// 下拉面板由实例化处按页面结构放置（页级覆盖层或卡内展开），见 DropdownPanel。
+// 注意：不用 PopupWindow（独立弹层窗口会抢走键盘焦点，连续输入/输入法会丢字符）。
+component ComboSelect inherits Rectangle {
+    in-out property <string> combo-text;
+    in property <bool> open;
+    in property <string> placeholder: "搜索…";
+    callback query-edited(string);
+    callback toggle-open();
+
+    height: 32px;
+    vertical-stretch: 0;
+    border-radius: 5px;
+    background: Theme.bg-layer;
+    border-width: 1px;
+    border-color: input.has-focus || root.open ? Theme.acc : Theme.stroke;
+    clip: true;
+
+    TouchArea {
+        clicked => { input.focus(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        spacing: 2px;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+
+            if root.combo-text == "" : Text {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.t3;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            input := TextInput {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                text <=> root.combo-text;
+                color: Theme.t1;
+                font-size: 13px;
+                single-line: true;
+                vertical-alignment: center;
+                selection-background-color: Theme.acc-solid;
+                selection-foreground-color: white;
+                edited => { root.query-edited(self.text); }
+            }
+        }
+
+        if root.combo-text != "" : clear-ta := TouchArea {
+            width: 22px;
+            height: parent.height;
+            mouse-cursor: pointer;
+            clicked => {
+                root.combo-text = "";
+                root.query-edited("");
+                input.focus();
+            }
+            Rectangle {
+                x: (parent.width - 18px) / 2;
+                y: (parent.height - 18px) / 2;
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                background: clear-ta.has-hover ? Theme.bg-hover : transparent;
+                Path {
+                    x: 4px;
+                    y: 4px;
+                    width: 10px;
+                    height: 10px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: clear-ta.has-hover ? Theme.t1 : Theme.t3;
+                    stroke-width: 1.5px;
+                    stroke-line-cap: round;
+                    fill: transparent;
+                    commands: "M 2 2 L 8 8 M 8 2 L 2 8";
+                }
+            }
+        }
+
+        arrow-ta := TouchArea {
+            width: 26px;
+            height: parent.height;
+            mouse-cursor: pointer;
+            clicked => { root.toggle-open(); }
+            Rectangle {
+                x: (parent.width - 20px) / 2;
+                y: (parent.height - 20px) / 2;
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                background: arrow-ta.has-hover ? Theme.bg-hover : transparent;
+                Path {
+                    x: 4px;
+                    y: 4px;
+                    width: 12px;
+                    height: 12px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    stroke: arrow-ta.has-hover ? Theme.t1 : Theme.t3;
+                    stroke-width: 1.5px;
+                    stroke-line-cap: round;
+                    fill: transparent;
+                    commands: root.open ? "M 2 8 L 6 4 L 10 8" : "M 2 4 L 6 8 L 10 4";
+                }
+            }
+        }
+    }
+}
+
+// 组合选择下拉面板：与 ComboSelect 配对。既可作页级覆盖层（声明在页面内容之后，
+// 位置由实例化处给定），也可作布局子元素在卡内展开（宽度随布局拉伸）。
+component DropdownPanel inherits Rectangle {
+    in property <[string]> options;
+    in property <string> empty-text: "暂无项目，请先在「项目管理」添加";
+    callback chosen(int);
+
+    background: Theme.bg-card;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    border-radius: 6px;
+    clip: true;
+    vertical-stretch: 0;
+    height: root.options.length == 0 ? 36px : min(232px, root.options.length * 28px + 8px);
+
+    if root.options.length == 0 : Text {
+        text: root.empty-text;
+        color: Theme.t3;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if root.options.length > 0 : VerticalLayout {
+        padding: 4px;
+        ListView {
+            horizontal-scrollbar-policy: always-off;
+            for opt[idx] in root.options : row-ta := TouchArea {
+                height: 28px;
+                mouse-cursor: pointer;
+                clicked => { root.chosen(idx); }
+                Rectangle {
+                    border-radius: 4px;
+                    background: row-ta.has-hover ? Theme.bg-hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text { text: opt; color: Theme.t1; font-size: 13px; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; overflow: elide; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component FieldLabel inherits Text {
+    color: Theme.t3;
+    font-size: 12px;
+}
+
+component KVRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> value-color: Theme.t1;
+    spacing: 12px;
+    Text { text: root.label; color: Theme.t3; font-size: 12px; width: 112px; vertical-alignment: top; }
+    Text { text: root.value; color: root.value-color; font-size: 12px; horizontal-stretch: 1; wrap: word-wrap; }
+}
+
+export component AppWindow inherits Window {
+    preferred-width: 1360px;
+    preferred-height: 840px;
+    min-width: 1120px;
+    min-height: 700px;
+    title: "GitFlow Manager";
+    icon: @image-url("../assets/app-icon.svg");
+    background: Theme.bg-app;
+    // 全局界面字体：MiSans（小米开源发布的品牌字体，允许嵌入应用，见 assets/fonts/LICENSE-MiSans.txt）。
+    // 字体在启动时由 app.rs 以内存字体注册进 Slint 的 fontdb；EXE 自带，不依赖系统安装。
+    // Slint 的 default-font-family 只接受单个真实家族名（不解析逗号列表），故此处只写 "MiSans"。
+    default-font-family: "MiSans";
+    default-font-size: 13px;
+
+    // 强制 Fluent std-widgets（LineEdit / ComboBox）使用深色配色，不随系统浅色主题漂移
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+    }
+
+    in-out property <Page> active-page: Overview;
+    in property <[ProjectItem]> projects: [];
+    in property <[ProjectItem]> filtered-projects: [];
+    in property <[RootItem]> roots: [];
+    in property <[TxItem]> transactions: [];
+    in property <[BranchItem]> branches: [];
+    in property <[BranchItem]> filtered-branches: [];
+    in property <[OpItem]> history-ops: [];
+    in property <[OpItem]> filtered-ops: [];
+    in property <[BatchRowItem]> batch-rows: [];
+    in property <[string]> source-options: [];
+    in property <[string]> target-options: [];
+    in property <[string]> project-options: [];
+    in property <string> git-version: "未检测";
+    in property <bool> git-ok: false;
+    in property <string> db-status: "数据库正常 · WAL";
+    in-out property <string> toast: "";
+    in property <string> banner: "";
+    property <bool> roots-expanded: false;
+    in property <bool> busy: false;
+    in property <int> tx-count: 0;
+    in property <int> op-count: 0;
+    in property <int> valid-project-count: 0;
+    in property <int> invalid-project-count: 0;
+
+    // 表单输入 & 筛选
+    in-out property <string> input-git-path: "";
+    in property <bool> folder-picker-open: false;
+    in-out property <string> input-delete-confirm: "";
+    in-out property <string> project-search: "";
+    in-out property <int> project-filter: 0; // 0=全部, 1=有效, 2=异常
+    in-out property <string> branch-search: "";
+    in-out property <int> branch-filter: 0;  // 0=全部, 1=本地, 2=远端
+    in-out property <string> history-search: "";
+    in-out property <int> history-filter: 0; // 0=全部, 1=成功, 2=冲突/失败
+    in-out property <int> selected-op-index: 0;
+    in-out property <int> selected-tx-index: 0;
+
+    // 选中的项目（详情/分支）
+    in property <int> selected-project: -1;
+    in property <string> selected-project-name: "未选择项目";
+    in property <string> selected-project-path: "";
+    in property <string> selected-project-status: "";
+    in property <string> selected-project-branch: "";
+    in property <string> selected-project-remote: "origin";
+    in property <string> selected-project-local-cnt: "-";
+    in property <string> selected-project-remote-cnt: "-";
+    in property <string> selected-project-dirty: "-";
+    in property <string> selected-project-oid: "";
+    in property <string> selected-project-commit: "";
+
+    // 合并选择：查询文字不代表已确认的项目或分支。
+    in-out property <string> merge-project-query: "";
+    in property <[string]> merge-project-options: [];
+    in property <string> merge-project-selected-label: "";
+    // 组合选择框的回显文本（选中项目名）；查询词 merge-project-query 仅供 Rust 过滤。
+    in-out property <string> merge-project-combo-text: "";
+    // 项目下拉覆盖层开关（单项目合并 / 快捷合并两页共用，同屏只有一页激活）
+    in-out property <bool> merge-project-combo-open: false;
+    // 单项目合并源/目标分支组合框：回显与卡内展开开关（0 基索引，-1 = 未选）
+    in-out property <string> merge-single-source-combo-text: "";
+    in-out property <string> merge-single-target-combo-text: "";
+    in-out property <bool> merge-single-source-open: false;
+    in-out property <bool> merge-single-target-open: false;
+    in-out property <string> merge-source-query: "";
+    in-out property <string> merge-target-query: "";
+    in property <[string]> merge-single-source-options: [];
+    in property <[string]> merge-single-target-options: [];
+    in-out property <int> merge-single-source-index: 0;
+    in-out property <int> merge-single-target-index: 0;
+    in property <string> merge-options-status: "";
+    in property <bool> merge-options-loading: false;
+    in-out property <int> merge-project-index: 0;
+    in-out property <int> merge-source-index: 0;
+    in-out property <int> merge-target-index: 0;
+    in-out property <bool> merge-remote-baseline: true;
+    in-out property <bool> merge-local-source: false;
+    in property <int> batch-project-count: 0;
+    in property <string> batch-state: "空闲";
+    in property <string> batch-id: "";
+    in property <string> batch-summary: "";
+    in property <bool> batch-can-freeze: false;
+    in property <bool> batch-can-commit: false;
+
+    // 合并结果
+    in property <bool> result-visible: false;
+    in property <string> result-title: "";
+    in property <string> result-attribution: "";
+    in property <string> result-form: "";
+    in property <string> result-oid: "";
+    in property <string> result-ref: "";
+    in property <string> result-hint: "";
+    in property <string> result-conflicts: "";
+    in property <bool> result-ok: true;
+
+    // 远端写入门禁提示
+    in property <string> remote-gate-note: "";
+
+    callback navigate(Page);
+    callback detect-git();
+    callback add-project();
+    callback scan-root();
+    callback rescan-root(string);
+    callback refresh-project(int);
+    callback refresh-all-projects();
+    callback archive-project(int);
+    callback open-project(int);
+    callback open-project-branches(int);
+    callback select-merge-project(int);
+    callback merge-project-query-changed(string);
+    callback merge-project-chosen(int);
+    callback merge-source-query-changed(string);
+    callback merge-target-query-changed(string);
+    callback merge-source-chosen(int);
+    callback merge-target-chosen(int);
+    callback merge-mode-changed();
+    callback batch-source-chosen(int);
+    callback batch-target-chosen(int);
+    callback start-merge();
+    callback start-quick-merge();
+    callback push-result();
+    callback start-batch-prepare();
+    callback batch-freeze();
+    callback batch-commit();
+    callback toggle-batch(int);
+    callback save-settings();
+    callback cancel-op();
+    callback page-refresh();
+    callback filter-changed();
+
+    VerticalLayout {
+        // 顶栏（40px + 1px 底分隔线）
+        Rectangle {
+            height: 40px;
+            background: Theme.bg-layer;
+            VerticalLayout {
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 10px;
+                    vertical-stretch: 1;
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        Badge {
+                            text: root.git-version;
+                            tone: root.git-ok ? "ok" : "warn";
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        GButton { text: "首次引导"; kind: "ghost"; clicked => { root.navigate(Page.Onboarding); } }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.stroke-sub; }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            // 左侧导航（216px + 1px 右分隔线）
+            Rectangle {
+                width: 216px;
+                background: Theme.bg-layer;
+                HorizontalLayout {
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        padding-left: 16px;
+                        padding-right: 12px;
+                        spacing: 2px;
+
+                        Rectangle { height: 30px; VerticalLayout { alignment: center; padding-left: 10px; Text { text: "工作区"; color: Theme.t3; font-size: 12px; } } }
+                        NavButton { label: "总览"; icon: "home"; active: root.active-page == Page.Overview; target: Page.Overview; navigate(p) => { root.navigate(p); } }
+                        NavButton { label: "项目管理"; icon: "folder"; active: root.active-page == Page.Projects; target: Page.Projects; navigate(p) => { root.navigate(p); } }
+                        NavButton { label: "项目详情"; icon: "detail"; active: root.active-page == Page.ProjectDetail; target: Page.ProjectDetail; navigate(p) => { root.navigate(p); } }
+                        NavButton { label: "分支管理"; icon: "branch"; active: root.active-page == Page.Branches; target: Page.Branches; navigate(p) => { root.navigate(p); } }
+
+                        Rectangle { height: 32px; VerticalLayout { alignment: center; padding-left: 10px; Text { text: "合并操作"; color: Theme.t3; font-size: 12px; } } }
+                        NavButton { label: "单项目合并"; icon: "merge"; active: root.active-page == Page.SingleMerge; target: Page.SingleMerge; navigate(p) => { root.navigate(p); } }
+                        NavButton { label: "快捷合并"; icon: "zap"; active: root.active-page == Page.QuickMerge; target: Page.QuickMerge; navigate(p) => { root.navigate(p); } }
+                        NavButton { label: "批量合并"; icon: "layers"; active: root.active-page == Page.BatchMerge; target: Page.BatchMerge; navigate(p) => { root.navigate(p); } }
+                        NavButton { label: "批量删除"; icon: "trash"; active: root.active-page == Page.BatchDelete; target: Page.BatchDelete; navigate(p) => { root.navigate(p); } }
+
+                        Rectangle { height: 32px; VerticalLayout { alignment: center; padding-left: 10px; Text { text: "记录"; color: Theme.t3; font-size: 12px; } } }
+                        NavButton { label: "操作历史"; icon: "history"; active: root.active-page == Page.History; target: Page.History; navigate(p) => { root.navigate(p); } }
+                        NavButton { label: "设置"; icon: "gear"; active: root.active-page == Page.Settings; target: Page.Settings; navigate(p) => { root.navigate(p); } }
+                        NavButton { label: "重启恢复"; icon: "shield"; active: root.active-page == Page.Recovery; target: Page.Recovery; navigate(p) => { root.navigate(p); } }
+
+                        Rectangle { vertical-stretch: 1; }
+                        Rectangle { height: 1px; background: Theme.stroke-sub; }
+                        HorizontalLayout {
+                            padding-top: 8px; padding-left: 8px;
+                            Text {
+                                text: "v0.2.0 · \{root.projects.length} 项目 · \{root.roots.length} 根目录";
+                                color: Theme.t3; font-size: 12px;
+                            }
+                        }
+                    }
+                    Rectangle { width: 1px; background: Theme.stroke-sub; }
+                }
+            }
+
+            // 右侧滚动内容区（与设计稿 .content 一致）
+            sv := ScrollView {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                viewport-width: sv.visible-width;
+                horizontal-scrollbar-policy: always-off;
+
+                VerticalLayout {
+                    width: sv.visible-width;
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 20px;
+                    padding-bottom: 28px;
+                    spacing: 16px;
+
+                    if (root.banner != "") : Callout { text: root.banner; tone: "warn"; }
+
+                    // ==================== 01 首次使用引导 ====================
+                    if (root.active-page == Page.Onboarding) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: "首次使用引导"; color: Theme.t1; font-size: 20px; font-weight: 600; }
+                                Text { text: "检测本地 Git 环境 → 添加工作区项目 → 隔离准备合并结果（绝不改写你的分支）"; color: Theme.t3; font-size: 12px; }
+                            }
+                            GButton { text: "进入总览"; kind: "pri"; icon: "arrow"; clicked => { root.navigate(Page.Overview); } }
+                        }
+
+                        // 3 步指示条
+                        Card {
+                            HorizontalLayout {
+                                padding: 16px; spacing: 12px;
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 54px; border-radius: 6px;
+                                    background: Theme.bg-app; border-width: 1px; border-color: root.git-ok ? Theme.ok : Theme.acc;
+                                    HorizontalLayout {
+                                        padding: 12px; spacing: 10px;
+                                        Rectangle {
+                                            width: 26px; height: 26px; border-radius: 13px;
+                                            background: root.git-ok ? Theme.ok-bg : Theme.acc-solid;
+                                            Text { text: "1"; color: root.git-ok ? Theme.ok-fg : white; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text { text: "检测 Git 环境"; color: Theme.t1; font-size: 13px; font-weight: 600; }
+                                            Text { text: root.git-ok ? "已通过夹具验证" : "前往「设置」检测"; color: Theme.t3; font-size: 11px; }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 54px; border-radius: 6px;
+                                    background: Theme.bg-app; border-width: 1px; border-color: root.projects.length > 0 ? Theme.ok : Theme.stroke-sub;
+                                    HorizontalLayout {
+                                        padding: 12px; spacing: 10px;
+                                        Rectangle {
+                                            width: 26px; height: 26px; border-radius: 13px;
+                                            background: root.projects.length > 0 ? Theme.ok-bg : Theme.bg-active;
+                                            Text { text: "2"; color: root.projects.length > 0 ? Theme.ok-fg : Theme.t1; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text { text: "添加 Git 项目"; color: Theme.t1; font-size: 13px; font-weight: 600; }
+                                            Text { text: root.projects.length > 0 ? "已登记 \{root.projects.length} 个项目" : "单库添加或扫描根目录"; color: Theme.t3; font-size: 11px; }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 54px; border-radius: 6px;
+                                    background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                    HorizontalLayout {
+                                        padding: 12px; spacing: 10px;
+                                        Rectangle {
+                                            width: 26px; height: 26px; border-radius: 13px; background: Theme.bg-active;
+                                            Text { text: "3"; color: Theme.t1; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text { text: "隔离准备与手动应用"; color: Theme.t1; font-size: 13px; font-weight: 600; }
+                                            Text { text: "Fetch → 快照 → 锚定 refs/gfm/result/*"; color: Theme.t3; font-size: 11px; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Card {
+                            VerticalLayout {
+                                padding: 18px; spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "安全机制与操作流程"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; }
+                                    Badge { text: root.git-version; tone: root.git-ok ? "ok" : "warn"; }
+                                }
+                                QuickActionCard { title: "1. 前往「设置」检测或指定 git.exe"; desc: "使用应用内临时夹具只读探测能力位；≥2.25 只读，≥2.38 启用快速 merge-tree 引擎。"; icon: "gear"; clicked => { root.navigate(Page.Settings); } }
+                                QuickActionCard { title: "2. 前往「项目管理」添加仓库或扫描目录"; desc: "强身份锚定（卷序列号 + File ID），自动保存到本地 SQLite，绝不修改工作区。"; icon: "folder"; clicked => { root.navigate(Page.Projects); } }
+                                QuickActionCard { title: "3. 前往「单项目合并 / 批量合并」执行安全合并"; desc: "所有合并先 Fetch 到私有快照；普通仓库结果仅锚定 refs/gfm/result/<tx>，由你核对后手动应用。"; icon: "merge"; clicked => { root.navigate(Page.SingleMerge); } }
+                            }
+                        }
+                    }
+
+                    // ==================== 02 总览（与 02-main.png 1:1 布局） ====================
+                    if (root.active-page == Page.Overview) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        // 页头
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: "总览"; color: Theme.t1; font-size: 20px; font-weight: 600; }
+                                Text {
+                                    text: root.roots.length > 0
+                                        ? "已添加 \{root.roots.length} 个扫描根目录 · 共 \{root.projects.length} 个 Git 项目 · 同步信息来自缓存，写入前仍重新校验身份与门禁"
+                                        : "尚未添加扫描根目录 · 先前往「项目管理」添加仓库或扫描目录";
+                                    color: Theme.t3; font-size: 12px;
+                                }
+                            }
+                            GButton { text: "刷新项目状态"; icon: "refresh"; enabled: !root.busy; clicked => { root.refresh-all-projects(); } }
+                            GButton { text: "批量合并"; kind: "pri"; icon: "merge"; clicked => { root.navigate(Page.BatchMerge); } }
+                        }
+
+                        // 4 张指标卡（grid4）
+                        HorizontalLayout {
+                            spacing: 12px;
+                            vertical-stretch: 0;
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 14px; spacing: 4px;
+                                    Text { text: "\{root.projects.length}"; color: Theme.t1; font-size: 22px; font-weight: 600; }
+                                    FieldLabel { text: "Git 项目"; }
+                                    Text { text: "\{root.valid-project-count} 个有效 · \{root.invalid-project-count} 个异常"; color: Theme.t3; font-size: 12px; }
+                                }
+                            }
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 14px; spacing: 4px;
+                                    Text { text: "\{root.roots.length}"; color: Theme.t1; font-size: 22px; font-weight: 600; }
+                                    FieldLabel { text: "已添加根目录"; }
+                                    Text { text: root.roots.length > 0 ? "扫描深度与排除规则已持久化" : "暂无根目录记录"; color: Theme.t3; font-size: 12px; overflow: elide; }
+                                }
+                            }
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 14px; spacing: 4px;
+                                    Text { text: "\{root.op-count}"; color: Theme.t1; font-size: 22px; font-weight: 600; }
+                                    FieldLabel { text: "事务与操作记录"; }
+                                    Text { text: "在途或未清理事务 \{root.tx-count} 条"; color: Theme.t3; font-size: 12px; }
+                                }
+                            }
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 14px; spacing: 4px;
+                                    Text {
+                                        text: root.invalid-project-count > 0 ? "\{root.invalid-project-count}" : (root.git-ok ? "就绪" : "待检");
+                                        color: root.invalid-project-count > 0 ? Theme.warn : (root.git-ok ? Theme.ok-fg : Theme.warn-fg);
+                                        font-size: 22px; font-weight: 600;
+                                    }
+                                    FieldLabel { text: root.invalid-project-count > 0 ? "需要注意" : "合并引擎"; }
+                                    Text { text: root.git-version; color: Theme.t3; font-size: 12px; overflow: elide; }
+                                }
+                            }
+                        }
+
+                        // 双栏主区域（左：项目总览表格 / 空态；右：快速操作 + 最近操作）
+                        HorizontalLayout {
+                            spacing: 16px;
+                            vertical-stretch: 0;
+                            alignment: stretch;
+
+                            // 左栏
+                            overview-table := Card {
+                                horizontal-stretch: 5;
+                                clip: true;
+                                property <bool> show-commit: root.width >= 1260px;
+                                VerticalLayout {
+                                    // 卡片头
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        padding-left: 16px; padding-right: 16px; padding-top: 12px; padding-bottom: 12px;
+                                        Text { text: "项目总览"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        GButton { text: "查看全部 \{root.projects.length} 个"; kind: "ghost"; clicked => { root.navigate(Page.Projects); } }
+                                    }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+
+                                    // 有项目时：完整表头 + 行（对标 02-main.png）
+                                    if (root.projects.length > 0) : VerticalLayout {
+                                        vertical-stretch: 0;
+                                        // 表头
+                                        Rectangle {
+                                            height: 34px;
+                                            vertical-stretch: 0;
+                                            VerticalLayout {
+                                                HorizontalLayout {
+                                                    padding-left: 16px; padding-right: 16px; spacing: 10px; vertical-stretch: 1;
+                                                    Text { text: "项目"; color: Theme.t3; font-size: 12px; horizontal-stretch: 3; min-width: 0px; preferred-width: 0px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: "当前分支"; color: Theme.t3; font-size: 12px; width: 110px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: "状态"; color: Theme.t3; font-size: 12px; width: 92px; vertical-alignment: center; }
+                                                    Text { text: "未提交"; color: Theme.t3; font-size: 12px; width: 58px; vertical-alignment: center; }
+                                                    if (overview-table.show-commit) : Text { text: "最近提交"; color: Theme.t3; font-size: 12px; horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: ""; width: 64px; }
+                                                }
+                                                Rectangle { height: 1px; background: Theme.stroke; }
+                                            }
+                                        }
+                                        for p[i] in root.projects: Rectangle {
+                                            height: 52px;
+                                            vertical-stretch: 0;
+                                            background: rta.has-hover ? Theme.bg-hover : transparent;
+                                            rta := TouchArea {
+                                                width: 100%; height: 100%;
+                                                HorizontalLayout {
+                                                    padding-left: 16px; padding-right: 16px; spacing: 10px;
+                                                    VerticalLayout {
+                                                        horizontal-stretch: 3; min-width: 0px; preferred-width: 0px; alignment: center; spacing: 2px;
+                                                        Text { text: p.name; color: Theme.t1; font-size: 13px; font-weight: 600; min-width: 0px; overflow: elide; }
+                                                        Text { text: p.path; color: Theme.t3; font-size: 11px; min-width: 0px; overflow: elide; }
+                                                    }
+                                                    Text { text: p.branch == "" ? "—" : p.branch; color: Theme.t2; font-size: 12px; width: 110px; vertical-alignment: center; overflow: elide; }
+                                                    VerticalLayout {
+                                                        width: 92px; alignment: center;
+                                                        HorizontalLayout {
+                                                            alignment: start;
+                                                            Badge {
+                                                                text: p.status-label;
+                                                                tone: p.status == "Valid" ? "ok" : (p.status == "PathInvalid" ? "err" : "warn");
+                                                            }
+                                                        }
+                                                    }
+                                                    Text { text: p.dirty == "-" ? "—" : (p.dirty == "0" ? "干净" : "\{p.dirty} 项"); color: p.dirty == "0" ? Theme.ok-fg : Theme.warn-fg; font-size: 12px; width: 58px; vertical-alignment: center; }
+                                                    if (overview-table.show-commit) : HorizontalLayout {
+                                                        horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; spacing: 6px;
+                                                        if (p.head-oid != "") : Text { text: p.head-oid; color: Theme.acc; font-size: 12px; vertical-alignment: center; }
+                                                        Text { text: p.last-commit == "" ? "暂无提交摘要" : p.last-commit; color: Theme.t2; font-size: 12px; horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; vertical-alignment: center; overflow: elide; }
+                                                    }
+                                                    VerticalLayout {
+                                                        width: 64px; alignment: center;
+                                                        GButton { text: "详情"; kind: "ghost"; clicked => { root.open-project(p.id); } }
+                                                    }
+                                                }
+                                                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                            }
+                                        }
+                                    }
+
+                                    // 空态引导（对标 03a-projects-empty.png，绝不留一大片空白黑框）
+                                    if (root.projects.length == 0) : VerticalLayout {
+                                        padding: 28px;
+                                        spacing: 16px;
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 48px; height: 48px; border-radius: 10px;
+                                                background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke;
+                                                Icon { name: "folder"; size: 22px; tint: Theme.t2; x: 13px; y: 13px; }
+                                            }
+                                        }
+                                        Text { text: "还没有添加任何 Git 项目"; color: Theme.t1; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
+                                        Text {
+                                            text: "前往「项目管理」选择根目录批量扫描，或直接添加单个 Git 仓库。\n添加后会写入本地数据库并自动恢复，此过程不需要联网。";
+                                            color: Theme.t2; font-size: 12px; horizontal-alignment: center; wrap: word-wrap;
+                                        }
+                                        HorizontalLayout {
+                                            alignment: center; spacing: 10px;
+                                            GButton { text: "添加或扫描 Git 项目"; kind: "pri"; icon: "plus"; clicked => { root.navigate(Page.Projects); } }
+                                            GButton { text: "查看首次使用引导"; kind: "ghost"; clicked => { root.navigate(Page.Onboarding); } }
+                                        }
+                                        Callout {
+                                            tone: "info";
+                                            text: "识别范围：常规仓库、链接 Worktree、裸仓库、子模块。仅记录仓库位置与缓存状态，不会修改任何仓库文件；归档记录也不会删除磁盘文件。";
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Rectangle {
+                                                horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                                VerticalLayout { padding: 10px; spacing: 4px; Text { text: "STEP 1"; color: Theme.acc; font-size: 11px; font-weight: 600; } Text { text: "选择根目录"; color: Theme.t1; font-size: 12px; font-weight: 600; } Text { text: "按深度扫描并跳过 node_modules"; color: Theme.t3; font-size: 11px; wrap: word-wrap; } }
+                                            }
+                                            Rectangle {
+                                                horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                                VerticalLayout { padding: 10px; spacing: 4px; Text { text: "STEP 2"; color: Theme.acc; font-size: 11px; font-weight: 600; } Text { text: "核验仓库身份"; color: Theme.t1; font-size: 12px; font-weight: 600; } Text { text: "卷序列号 + File ID 只读锚定"; color: Theme.t3; font-size: 11px; wrap: word-wrap; } }
+                                            }
+                                            Rectangle {
+                                                horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                                VerticalLayout { padding: 10px; spacing: 4px; Text { text: "STEP 3"; color: Theme.acc; font-size: 11px; font-weight: 600; } Text { text: "隔离准备合并"; color: Theme.t1; font-size: 12px; font-weight: 600; } Text { text: "先 Fetch 再计算，只写私有锚点"; color: Theme.t3; font-size: 11px; wrap: word-wrap; } }
+                                            }
+                                        }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+
+                            // 右栏：快速操作 + 最近操作
+                            VerticalLayout {
+                                width: 352px;
+                                spacing: 16px;
+
+                                Card {
+                                    vertical-stretch: 0;
+                                    VerticalLayout {
+                                        padding: 16px; spacing: 12px;
+                                        Text { text: "快速操作"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                        QuickActionCard {
+                                            title: "快捷合并 Develop → Master";
+                                            desc: "先 Fetch 和准备；不自动改写本地分支";
+                                            icon: "zap";
+                                            clicked => { root.navigate(Page.QuickMerge); }
+                                        }
+                                        QuickActionCard {
+                                            title: "单项目合并（源 → 目标）";
+                                            desc: "选择项目与分支，锚定私有引用结果";
+                                            icon: "merge";
+                                            clicked => { root.navigate(Page.SingleMerge); }
+                                        }
+                                        QuickActionCard {
+                                            title: "扫描目录 / 添加仓库";
+                                            desc: "只读发现本地 Git 仓库并建立强身份档案";
+                                            icon: "folder";
+                                            clicked => { root.navigate(Page.Projects); }
+                                        }
+                                    }
+                                }
+
+                                Card {
+                                    VerticalLayout {
+                                        padding: 16px; spacing: 10px;
+                                        HorizontalLayout {
+                                            vertical-stretch: 0;
+                                            Text { text: "最近操作"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                            GButton { text: "查看全部"; kind: "ghost"; clicked => { root.navigate(Page.History); } }
+                                        }
+                                        if (root.history-ops.length == 0) : Text {
+                                            text: "暂无操作记录。完成一次扫描或合并准备后，这里会展示最新状态与回执。";
+                                            color: Theme.t3; font-size: 12px; wrap: word-wrap;
+                                        }
+                                        for o[idx] in root.history-ops: HorizontalLayout {
+                                            visible: idx < 5;
+                                            height: idx < 5 ? 42px : 0px;
+                                            spacing: 8px;
+                                            if (idx < 5) : Text { text: "#" + o.id; color: Theme.t3; font-size: 12px; width: 36px; vertical-alignment: center; }
+                                            if (idx < 5) : VerticalLayout {
+                                                horizontal-stretch: 1; alignment: center; spacing: 1px;
+                                                Text { text: o.op-type + " · " + o.project; color: Theme.t1; font-size: 12px; font-weight: 600; overflow: elide; }
+                                                Text { text: o.detail; color: Theme.t3; font-size: 11px; overflow: elide; }
+                                            }
+                                            if (idx < 5) : VerticalLayout {
+                                                alignment: center;
+                                                Badge {
+                                                    text: o.status;
+                                                    tone: o.status == "success" ? "ok" : (o.status == "conflict" ? "warn" : "err");
+                                                }
+                                            }
+                                        }
+                                        Rectangle { vertical-stretch: 1; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 03 项目管理 ====================
+                    if (root.active-page == Page.Projects) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "项目管理"; color: Theme.t1; font-size: 20px; font-weight: 600; }
+                                Text { text: "\{root.projects.length} 个 Git 项目 · \{root.roots.length} 个根目录 · 数据已持久化，重启自动恢复"; color: Theme.t3; font-size: 12px; }
+                            }
+                            GButton { text: "刷新全部"; icon: "refresh"; enabled: !root.busy && root.projects.length > 0; clicked => { root.refresh-all-projects(); } }
+                            GButton { text: "添加项目"; kind: "pri"; icon: "plus"; enabled: !root.busy && !root.folder-picker-open; clicked => { root.add-project(); } }
+                        }
+
+                        // 添加 & 扫描工作区卡片
+                        Card {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: 16px; spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 16px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1; spacing: 4px;
+                                        FieldLabel { text: "添加单个 Git 仓库"; }
+                                        Text { text: "选择仓库工作目录，不要选择 .git 文件夹。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                        GButton { text: "添加项目"; icon: "plus"; enabled: !root.busy && !root.folder-picker-open; clicked => { root.add-project(); } }
+                                    }
+                                    Rectangle { width: 1px; background: Theme.stroke-sub; }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1; spacing: 4px;
+                                        FieldLabel { text: "从父目录扫描 Git 仓库"; }
+                                        Text { text: "默认递归 4 层，跳过符号链接及构建缓存目录。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                        GButton { text: "扫描根目录"; kind: "pri"; icon: "search"; enabled: !root.busy && !root.folder-picker-open; clicked => { root.scan-root(); } }
+                                    }
+                                }
+                                Text { text: "添加与扫描只读取仓库身份（卷序列号 + File ID）和分支信息，绝不修改你的任何文件。"; color: Theme.t3; font-size: 12px; }
+                            }
+                        }
+
+                        // 已添加根目录（对标 03-projects.png）
+                        if (root.roots.length > 0) : Card {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: 16px; spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "扫描根目录 · \{root.roots.length} 个"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                    GButton { text: root.roots-expanded ? "收起" : "展开"; kind: "ghost"; clicked => { root.roots-expanded = !root.roots-expanded; } }
+                                }
+                                if (root.roots-expanded) : VerticalLayout {
+                                vertical-stretch: 0;
+                                spacing: 4px;
+                                for r in root.roots: Rectangle {
+                                    height: 38px;
+                                    vertical-stretch: 0;
+                                    VerticalLayout {
+                                        HorizontalLayout {
+                                            spacing: 12px; vertical-stretch: 1;
+                                            VerticalLayout { alignment: center; Icon { name: "folder"; size: 16px; tint: Theme.acc; } }
+                                            Text { text: r.path; color: Theme.t1; font-size: 13px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                            Text { text: "深度 " + r.depth; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                                            VerticalLayout { alignment: center; Badge { text: r.project-count + " 个项目"; tone: "mut"; } }
+                                            VerticalLayout { alignment: center; GButton { text: "重新扫描"; kind: "ghost"; icon: "refresh"; enabled: !root.busy; clicked => { root.rescan-root(r.path); } } }
+                                        }
+                                        Rectangle { height: 1px; background: Theme.stroke-sub; }
+                                    }
+                                }
+                                Text { text: "移除项目仅归档历史与身份谱系，绝不删除磁盘文件。"; color: Theme.t3; font-size: 12px; }
+                                }
+                            }
+                        }
+
+                        // 搜索 & 筛选栏
+                        HorizontalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                VerticalLayout { alignment: center; Icon { name: "search"; size: 15px; tint: Theme.t3; } }
+                                VerticalLayout {
+                                    alignment: center;
+                                    LineEdit {
+                                        width: 260px;
+                                        height: 32px;
+                                        text <=> root.project-search;
+                                        placeholder-text: "搜索项目名称或路径…";
+                                        edited => { root.filter-changed(); }
+                                    }
+                                }
+                            }
+                            VerticalLayout { alignment: center; Chip { text: "全部 \{root.projects.length}"; active: root.project-filter == 0; clicked => { root.project-filter = 0; root.filter-changed(); } } }
+                            VerticalLayout { alignment: center; Chip { text: "有效 \{root.valid-project-count}"; active: root.project-filter == 1; clicked => { root.project-filter = 1; root.filter-changed(); } } }
+                            VerticalLayout { alignment: center; Chip { text: "异常 \{root.invalid-project-count}"; active: root.project-filter == 2; clicked => { root.project-filter = 2; root.filter-changed(); } } }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "显示 \{root.filtered-projects.length} / \{root.projects.length} 个项目"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                        }
+
+                        // 项目列表表格
+                        projects-table := Card {
+                            property <bool> show-commit: root.width >= 1220px;
+                            vertical-stretch: 0;
+                            clip: true;
+                            VerticalLayout {
+                                if (root.filtered-projects.length > 0) : VerticalLayout {
+                                    Rectangle {
+                                        height: 36px;
+                                        VerticalLayout {
+                                            HorizontalLayout {
+                                                padding-left: 16px; padding-right: 16px; spacing: 10px; vertical-stretch: 1;
+                                                Text { text: "项目"; color: Theme.t3; font-size: 12px; horizontal-stretch: 3; min-width: 0px; preferred-width: 0px; vertical-alignment: center; overflow: elide; }
+                                                Text { text: "当前分支"; color: Theme.t3; font-size: 12px; width: 110px; vertical-alignment: center; overflow: elide; }
+                                                Text { text: "本地 / 远端"; color: Theme.t3; font-size: 12px; width: 84px; vertical-alignment: center; }
+                                                Text { text: "未提交"; color: Theme.t3; font-size: 12px; width: 64px; vertical-alignment: center; }
+                                                Text { text: "项目状态"; color: Theme.t3; font-size: 12px; width: 96px; vertical-alignment: center; }
+                                                if (projects-table.show-commit) : Text { text: "最近提交"; color: Theme.t3; font-size: 12px; horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; vertical-alignment: center; overflow: elide; }
+                                                Text { text: "操作"; color: Theme.t3; font-size: 12px; width: 174px; vertical-alignment: center; }
+                                            }
+                                            Rectangle { height: 1px; background: Theme.stroke; }
+                                        }
+                                    }
+                                    for p in root.filtered-projects: Rectangle {
+                                        height: 54px;
+                                        vertical-stretch: 0;
+                                        background: p.id == root.selected-project ? rgba(76, 141, 255, 0.09) : (pta.has-hover ? Theme.bg-hover : transparent);
+                                        pta := TouchArea {
+                                            width: 100%; height: 100%;
+                                            HorizontalLayout {
+                                                padding-left: 16px; padding-right: 16px; spacing: 10px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 3; min-width: 0px; preferred-width: 0px; alignment: center; spacing: 2px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        if (p.favorite) : VerticalLayout { alignment: center; Icon { name: "star"; size: 13px; tint: Theme.warn; } }
+                                                        Text { text: p.name; color: Theme.t1; font-size: 13px; font-weight: 600; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
+                                                    }
+                                                    Text { text: p.path; color: Theme.t3; font-size: 11px; min-width: 0px; overflow: elide; }
+                                                }
+                                                Text { text: p.branch == "" ? "—" : p.branch; color: Theme.t2; font-size: 12px; width: 110px; vertical-alignment: center; overflow: elide; }
+                                                Text { text: p.local-count + " / " + p.remote-count; color: Theme.t2; font-size: 12px; width: 84px; vertical-alignment: center; }
+                                                Text { text: p.dirty == "-" ? "—" : (p.dirty == "0" ? "干净" : "\{p.dirty} 项"); color: p.dirty == "0" ? Theme.ok-fg : Theme.warn-fg; font-size: 12px; width: 64px; vertical-alignment: center; }
+                                                VerticalLayout {
+                                                    width: 96px; alignment: center;
+                                                    HorizontalLayout {
+                                                        alignment: start;
+                                                        Badge {
+                                                            text: p.status-label;
+                                                            tone: p.status == "Valid" ? "ok" : (p.status == "PathInvalid" ? "err" : "warn");
+                                                        }
+                                                    }
+                                                }
+                                                if (projects-table.show-commit) : Text { text: p.last-commit == "" ? "—" : p.last-commit; color: Theme.t2; font-size: 12px; horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; vertical-alignment: center; overflow: elide; }
+                                                HorizontalLayout {
+                                                    width: 174px; spacing: 4px;
+                                                    VerticalLayout { alignment: center; GButton { text: "详情"; kind: "ghost"; clicked => { root.open-project(p.id); } } }
+                                                    VerticalLayout { alignment: center; GButton { text: "刷新"; kind: "ghost"; clicked => { root.refresh-project(p.id); } } }
+                                                    VerticalLayout { alignment: center; GButton { text: "归档"; kind: "ghost"; clicked => { root.archive-project(p.id); } } }
+                                                }
+                                            }
+                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                        }
+                                    }
+                                }
+                                if (root.filtered-projects.length == 0) : VerticalLayout {
+                                    padding: 32px; spacing: 12px; alignment: center;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 46px; height: 46px; border-radius: 10px;
+                                            background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke;
+                                            Icon { name: "folder"; size: 22px; tint: Theme.t2; x: 12px; y: 12px; }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.projects.length == 0 ? "还没有添加任何 Git 项目" : "没有符合当前搜索或筛选条件的项目";
+                                        color: Theme.t1; font-size: 15px; font-weight: 600; horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: root.projects.length == 0 ? "点击上方「添加项目」选择仓库，或点击「扫描根目录」选择父目录。\n添加后写入本地 SQLite 并自动恢复，此过程不需要联网。" : "请清空搜索框或切换回「全部」查看。";
+                                        color: Theme.t3; font-size: 12px; horizontal-alignment: center; wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 04 项目详情（对标 04-project-detail.png） ====================
+                    if (root.active-page == Page.ProjectDetail) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GButton { text: "返回项目列表"; kind: "ghost"; icon: "back"; clicked => { root.navigate(Page.Projects); } }
+                            Text { text: "项目管理 / 项目详情"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: root.selected-project-name; color: Theme.t1; font-size: 20px; font-weight: 600; vertical-alignment: center; }
+                                    if (root.selected-project-branch != "") : VerticalLayout { alignment: center; Badge { text: root.selected-project-branch; tone: "info"; } }
+                                    if (root.selected-project-status != "") : VerticalLayout {
+                                        alignment: center;
+                                        Badge {
+                                            text: root.selected-project-status == "Valid" ? "有效" : root.selected-project-status;
+                                            tone: root.selected-project-status == "Valid" ? "ok" : "warn";
+                                        }
+                                    }
+                                    if (root.selected-project-dirty != "-" && root.selected-project-dirty != "0") : VerticalLayout {
+                                        alignment: center; Badge { text: "工作区不干净 (\{root.selected-project-dirty})"; tone: "warn"; }
+                                    }
+                                }
+                                Text { text: root.selected-project-path == "" ? "请在「项目管理」中点击任意项目的「详情」" : root.selected-project-path; color: Theme.t3; font-size: 12px; }
+                            }
+                            GButton { text: "刷新状态"; icon: "refresh"; enabled: root.selected-project >= 0 && !root.busy; clicked => { root.refresh-project(root.selected-project); } }
+                            GButton { text: "分支管理"; icon: "branch"; enabled: root.selected-project >= 0; clicked => { root.open-project-branches(root.selected-project); } }
+                            GButton { text: "审阅合并"; kind: "pri"; icon: "merge"; enabled: root.selected-project >= 0; clicked => { root.navigate(Page.SingleMerge); } }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            vertical-stretch: 0;
+                            alignment: stretch;
+
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 10px;
+                                    Text { text: "仓库信息"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                    KVRow { label: "仓库路径"; value: root.selected-project-path == "" ? "—" : root.selected-project-path; }
+                                    KVRow { label: "当前分支"; value: root.selected-project-branch == "" ? "—" : root.selected-project-branch; }
+                                    KVRow { label: "默认 Remote"; value: root.selected-project-remote; }
+                                    KVRow { label: "本地 / 远端分支"; value: "本地 " + root.selected-project-local-cnt + " · 远端跟踪 " + root.selected-project-remote-cnt; }
+                                    KVRow {
+                                        label: "工作区状态";
+                                        value: root.selected-project-dirty == "-" ? "未检测" : (root.selected-project-dirty == "0" ? "严格干净（无未跟踪/未提交变更）" : "存在 \{root.selected-project-dirty} 个变更项");
+                                        value-color: root.selected-project-dirty == "0" ? Theme.ok-fg : Theme.warn-fg;
+                                    }
+                                    KVRow { label: "本地待应用"; value: "普通仓库无外部排他证明；合并只锚定 refs/gfm/result/*，不执行自动 CAS"; value-color: Theme.t2; }
+                                    KVRow { label: "远端写门禁"; value: "未启用（信任端点集为空；需同次服务端旧值语义夹具通过）"; value-color: Theme.warn-fg; }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 12px;
+                                    Text { text: "最近提交与安全核验"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                    KVRow { label: "HEAD 提交"; value: root.selected-project-oid == "" ? "—" : root.selected-project-oid; value-color: Theme.acc; }
+                                    KVRow { label: "提交说明"; value: root.selected-project-commit == "" ? "点击「刷新状态」获取最新缓存" : root.selected-project-commit; }
+                                    Callout {
+                                        tone: "info";
+                                        text: "写操作前必须在本次启动周期内完成 FileIdInfo 强身份复核与 repo_reconciliation 对账。本页面信息仅反映最近一次只读刷新。";
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 05 分支管理（对标 05-branches.png） ====================
+                    if (root.active-page == Page.Branches) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "分支管理"; color: Theme.t1; font-size: 20px; font-weight: 600; }
+                                Text { text: root.selected-project-name + " · 共 \{root.branches.length} 个分支（本地 + 远端跟踪缓存）"; color: Theme.t3; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                VerticalLayout { alignment: center; Icon { name: "search"; size: 15px; tint: Theme.t3; } }
+                                VerticalLayout {
+                                    alignment: center;
+                                    LineEdit { width: 200px; height: 32px; text <=> root.branch-search; placeholder-text: "搜索分支…"; edited => { root.filter-changed(); } }
+                                }
+                            }
+                            VerticalLayout { alignment: center; Chip { text: "全部"; active: root.branch-filter == 0; clicked => { root.branch-filter = 0; root.filter-changed(); } } }
+                            VerticalLayout { alignment: center; Chip { text: "本地"; active: root.branch-filter == 1; clicked => { root.branch-filter = 1; root.filter-changed(); } } }
+                            VerticalLayout { alignment: center; Chip { text: "远端"; active: root.branch-filter == 2; clicked => { root.branch-filter = 2; root.filter-changed(); } } }
+                        }
+
+                        Callout {
+                            tone: "warn";
+                            text: "普通仓库本地分支删除全部禁用：OID CAS 不是检出排他证明，未检出或已合并也不代表具备排他权。远端分支删除需冻结端点 + 逐字确认 + 服务端旧值语义证据，当前一律阻断。";
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            vertical-stretch: 0;
+                            alignment: stretch;
+
+                            Card {
+                                horizontal-stretch: 3;
+                                clip: true;
+                                VerticalLayout {
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        padding-left: 16px; padding-right: 16px; padding-top: 12px; padding-bottom: 12px;
+                                        Text { text: "分支列表"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Badge { text: "仅只读列表"; tone: "info"; }
+                                    }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                    if (root.filtered-branches.length > 0) : VerticalLayout {
+                                        vertical-stretch: 0;
+                                        Rectangle {
+                                            height: 34px;
+                                            vertical-stretch: 0;
+                                            VerticalLayout {
+                                                HorizontalLayout {
+                                                    padding-left: 16px; padding-right: 16px; spacing: 10px; vertical-stretch: 1;
+                                                    Text { text: "分支名称"; color: Theme.t3; font-size: 12px; horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: "提交 OID"; color: Theme.t3; font-size: 12px; width: 150px; vertical-alignment: center; }
+                                                    Text { text: "状态"; color: Theme.t3; font-size: 12px; width: 110px; vertical-alignment: center; }
+                                                    Text { text: "操作"; color: Theme.t3; font-size: 12px; width: 88px; vertical-alignment: center; }
+                                                }
+                                                Rectangle { height: 1px; background: Theme.stroke; }
+                                            }
+                                        }
+                                        for b in root.filtered-branches: Rectangle {
+                                            height: 44px;
+                                            vertical-stretch: 0;
+                                            background: bta.has-hover ? Theme.bg-hover : transparent;
+                                            bta := TouchArea {
+                                                width: 100%; height: 100%;
+                                                HorizontalLayout {
+                                                    padding-left: 16px; padding-right: 16px; spacing: 10px;
+                                                    HorizontalLayout {
+                                                        horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; spacing: 8px;
+                                                        VerticalLayout { alignment: center; Icon { name: "branch"; size: 14px; tint: b.checked ? Theme.ok : (b.kind == "remote" ? Theme.info : Theme.t3); } }
+                                                        Text { text: b.name; color: Theme.t1; font-size: 13px; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; overflow: elide; }
+                                                    }
+                                                    Text { text: b.oid; color: Theme.t3; font-size: 12px; width: 150px; vertical-alignment: center; overflow: elide; }
+                                                    VerticalLayout {
+                                                        width: 110px; alignment: center;
+                                                        HorizontalLayout {
+                                                            alignment: start;
+                                                            Badge {
+                                                                text: b.checked ? "当前检出" : (b.gone ? "上游已删" : (b.kind == "remote" ? "远端跟踪" : "本地分支"));
+                                                                tone: b.checked ? "ok" : (b.gone ? "warn" : (b.kind == "remote" ? "info" : "mut"));
+                                                            }
+                                                        }
+                                                    }
+                                                    VerticalLayout {
+                                                        width: 88px; alignment: center;
+                                                        GButton { text: "删除(禁)"; kind: "ghost"; enabled: false; }
+                                                    }
+                                                }
+                                                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                            }
+                                        }
+                                    }
+                                    if (root.filtered-branches.length == 0) : VerticalLayout {
+                                        padding: 28px; spacing: 8px;
+                                        Text { text: "暂无分支数据"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
+                                        Text { text: "请在「项目管理」中点击任意项目的「详情」，或点击「分支管理」载入分支列表。"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+
+                            Card {
+                                width: 300px;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 12px;
+                                    Text { text: "删除保护说明"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                    Text { text: "1. 普通仓库无法排除外部 IDE / 终端同时写同一引用，因此本地分支删除在本交付版保持禁用。"; color: Theme.t2; font-size: 12px; wrap: word-wrap; }
+                                    Text { text: "2. 远端分支删除需绑定冻结端点、完整 ref、旧 OID 与服务端删除旧值校验，目前默认阻断。"; color: Theme.t2; font-size: 12px; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 06 单项目合并（对标 06-single-merge.png） ====================
+                    // 页根用 Rectangle：末尾声明的 ProjectDropdown 覆盖层才能绘制在内容之上
+                    if (root.active-page == Page.SingleMerge) : Rectangle {
+                        // 兜底关闭层：位于内容之下，点击页面空白处收起全部组合下拉
+                        TouchArea {
+                            clicked => {
+                                root.merge-project-combo-open = false;
+                                root.merge-single-source-open = false;
+                                root.merge-single-target-open = false;
+                            }
+                        }
+                        VerticalLayout {
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "单项目合并"; color: Theme.t1; font-size: 20px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; Badge { text: "源 → 目标"; tone: "pur"; } }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "项目"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                            ComboSelect {
+                                width: 280px;
+                                combo-text <=> root.merge-project-combo-text;
+                                open: root.merge-project-combo-open;
+                                placeholder: "搜索项目名称或路径…";
+                                query-edited(t) => { root.merge-project-query-changed(t); }
+                                toggle-open() => { root.merge-project-combo-open = !root.merge-project-combo-open; }
+                            }
+                        }
+
+                        Text { text: root.merge-project-selected-label == "" ? "请搜索并选择项目" : "已选项目：" + root.merge-project-selected-label; color: Theme.t3; font-size: 12px; overflow: elide; }
+                        Text { text: root.merge-options-status; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+
+                        // 源分支 -> 目标分支 可视化流向卡
+                        Card {
+                            VerticalLayout {
+                                padding: 16px; spacing: 14px;
+                                HorizontalLayout {
+                                    spacing: 0px;
+                                    Rectangle { horizontal-stretch: 1; }
+                                    // 源分支紫边节点
+                                    Rectangle {
+                                        width: 340px;
+                                        border-radius: 8px;
+                                        background: Theme.bg-app;
+                                        border-width: 1px;
+                                        border-color: rgba(185, 139, 249, 0.55);
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 8px;
+                                            Text { text: "源分支 / SOURCE"; color: Theme.t3; font-size: 12px; }
+                                            ComboSelect {
+                                                combo-text <=> root.merge-single-source-combo-text;
+                                                open: root.merge-single-source-open;
+                                                placeholder: "搜索源分支…";
+                                                query-edited(t) => { root.merge-source-query-changed(t); }
+                                                toggle-open() => { root.merge-single-source-open = !root.merge-single-source-open; }
+                                            }
+                                            if root.merge-single-source-open : DropdownPanel {
+                                                options: root.merge-single-source-options;
+                                                empty-text: root.merge-project-selected-label == "" ? "请先选择项目" : "该项目暂无此类型分支";
+                                                chosen(i) => { root.merge-single-source-open = false; root.merge-source-chosen(i); }
+                                            }
+                                            Text { text: root.merge-local-source ? "本地源：refs/heads；仍须先 Fetch" : "远端源：origin 跟踪信息仅供参考，以本次快照为准"; color: Theme.t3; font-size: 11px; wrap: word-wrap; }
+                                        }
+                                    }
+                                    // 中间隔离准备连接线
+                                    VerticalLayout {
+                                        width: 110px; alignment: center; spacing: 4px;
+                                        HorizontalLayout { alignment: center; Icon { name: "merge"; size: 18px; tint: Theme.pur; } }
+                                        HorizontalLayout { alignment: center; Rectangle { width: 64px; height: 2px; border-radius: 1px; background: @linear-gradient(90deg, Theme.pur 0%, Theme.acc 100%); } }
+                                        Text { text: "隔离准备"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
+                                    }
+                                    // 目标分支蓝边节点
+                                    Rectangle {
+                                        width: 340px;
+                                        border-radius: 8px;
+                                        background: Theme.bg-app;
+                                        border-width: 1px;
+                                        border-color: rgba(76, 141, 255, 0.55);
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 8px;
+                                            Text { text: "目标分支 / TARGET"; color: Theme.t3; font-size: 12px; }
+                                            ComboSelect {
+                                                combo-text <=> root.merge-single-target-combo-text;
+                                                open: root.merge-single-target-open;
+                                                placeholder: "搜索目标分支…";
+                                                query-edited(t) => { root.merge-target-query-changed(t); }
+                                                toggle-open() => { root.merge-single-target-open = !root.merge-single-target-open; }
+                                            }
+                                            if root.merge-single-target-open : DropdownPanel {
+                                                options: root.merge-single-target-options;
+                                                empty-text: root.merge-project-selected-label == "" ? "请先选择项目" : "该项目暂无此类型分支";
+                                                chosen(i) => { root.merge-single-target-open = false; root.merge-target-chosen(i); }
+                                            }
+                                            Text { text: root.merge-remote-baseline ? "远端目标：origin 本次 Fetch 快照" : "本地目标：refs/heads"; color: Theme.t3; font-size: 11px; }
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                KVRow { label: "本地目标"; value: "普通仓库无外部排他证明；结果只写 refs/gfm/result/<tx>，绝不自动修改本地分支"; value-color: Theme.t2; }
+                                KVRow { label: "远端目标"; value: root.remote-gate-note == "" ? "远端写门禁未启用；准备后可查看结果与手动应用命令" : root.remote-gate-note; value-color: Theme.warn-fg; }
+                            }
+                        }
+
+                        // 下方左右双栏：合并选项 + 预检与冻结计划
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: stretch;
+
+                            // 左栏：合并选项与三条硬约束
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 12px;
+                                    Text { text: "合并选项"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+
+                                    Rectangle {
+                                        border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                        VerticalLayout {
+                                            padding: 12px; spacing: 8px;
+                                            Text { text: "目标基线与源选项"; color: Theme.t2; font-size: 12px; }
+                                            GCheckBox {
+                                                label: "使用远端基线（推荐；先 Fetch 远端再以远端目标为基线）";
+                                                checked: root.merge-remote-baseline;
+                                                toggled(v) => { root.merge-remote-baseline = v; root.merge-mode-changed(); }
+                                            }
+                                            GCheckBox {
+                                                label: "允许无 upstream 的本地源（显式确认以本地源参与准备）";
+                                                checked: root.merge-local-source;
+                                                toggled(v) => { root.merge-local-source = v; root.merge-mode-changed(); }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                        VerticalLayout {
+                                            padding: 10px; spacing: 3px;
+                                            Text { text: "每次合并先 Fetch"; color: Theme.t1; font-size: 12px; font-weight: 600; }
+                                            Text { text: "即使源已被包含也要 Fetch。失败即阻断，不用缓存代替；只写私有快照 refs/gfm/snap/<tx>/remote/*。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                        }
+                                    }
+                                    Rectangle {
+                                        border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                        VerticalLayout {
+                                            padding: 10px; spacing: 3px;
+                                            Text { text: "只准备，不改用户工作区"; color: Theme.t1; font-size: 12px; font-weight: 600; }
+                                            Text { text: "全程使用 git merge-tree 内存树合并 + commit-tree，不触碰工作区或暂存区。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                        }
+                                    }
+                                    Rectangle {
+                                        border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                        VerticalLayout {
+                                            padding: 10px; spacing: 3px;
+                                            Text { text: "本地待应用"; color: Theme.t1; font-size: 12px; font-weight: 600; }
+                                            Text { text: "普通仓库不自动移动本地分支；准备完成后给出校验与手动应用命令。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 右栏：预检与冻结计划 + 合并结果
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 12px;
+                                    HorizontalLayout {
+                                        Text { text: "预检与冻结计划"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Badge { text: root.git-ok ? "快速档夹具 · " + root.git-version : "Git 未就绪"; tone: root.git-ok ? "mut" : "warn"; }
+                                    }
+
+                                    if (!root.result-visible) : Rectangle {
+                                        border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                        VerticalLayout {
+                                            padding: 12px; spacing: 4px;
+                                            Text { text: "等待本次 Fetch 与隔离准备"; color: Theme.t1; font-size: 13px; font-weight: 600; }
+                                            Text { text: "点击下方「准备合并」后，将在当前启动周期复核仓库身份、执行受限 Fetch 并生成私有结果锚点。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                        }
+                                    }
+
+                                    if (root.result-visible) : Rectangle {
+                                        border-radius: 8px;
+                                        background: Theme.bg-app;
+                                        border-width: 1px;
+                                        border-color: root.result-ok ? rgba(63, 185, 80, 0.45) : rgba(255, 138, 122, 0.55);
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 8px;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                Text { text: root.result-title; color: root.result-ok ? Theme.ok-fg : Theme.err-fg; font-weight: 600; horizontal-stretch: 1; wrap: word-wrap; }
+                                                if (root.result-form != "") : Badge { text: root.result-form; tone: root.result-ok ? "ok" : "err"; }
+                                            }
+                                            if (root.result-attribution != "") : KVRow { label: "操作归属"; value: root.result-attribution; value-color: Theme.t2; }
+                                            if (root.result-oid != "") : KVRow { label: "结果 OID"; value: root.result-oid; value-color: Theme.t1; }
+                                            if (root.result-ref != "") : KVRow { label: "私有锚点"; value: root.result-ref; value-color: Theme.pur-fg; }
+                                            if (root.result-conflicts != "") : Text { text: "冲突文件：\n" + root.result-conflicts; color: Theme.err-fg; font-size: 12px; wrap: word-wrap; }
+                                            if (root.result-hint != "") : Rectangle {
+                                                background: Theme.bg-log; border-radius: 6px; border-width: 1px; border-color: Theme.stroke-sub;
+                                                HorizontalLayout { padding: 10px; Text { text: root.result-hint; color: #8fc2ff; wrap: word-wrap; font-size: 12px; } }
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        GButton { text: "准备合并（Fetch + 锚定）"; kind: "pri"; icon: "merge"; enabled: !root.busy && !root.merge-options-loading && root.merge-project-selected-label != "" && root.merge-single-source-index >= 0 && root.merge-single-target-index >= 0; clicked => { root.start-merge(); } }
+                                        GButton { text: "推送远端（门禁阻断）"; enabled: root.result-visible && root.result-ok; clicked => { root.push-result(); } }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+                        }
+                        }
+                        // 项目下拉覆盖层：与页头组合框右对齐，位于其正下方（面板加宽便于浏览）
+                        if root.merge-project-combo-open : DropdownPanel {
+                            x: parent.width - 380px;
+                            y: 38px;
+                            width: 380px;
+                            options: root.merge-project-options;
+                            chosen(i) => { root.merge-project-combo-open = false; root.merge-project-chosen(i); }
+                        }
+                    }
+
+                    // ==================== 07 快捷合并（对标 07-quick-merge.png） ====================
+                    // 页根用 Rectangle：末尾声明的 ProjectDropdown 覆盖层才能绘制在内容之上
+                    if (root.active-page == Page.QuickMerge) : Rectangle {
+                        // 兜底关闭层：位于内容之下，点击页面空白处收起全部组合下拉
+                        TouchArea {
+                            clicked => {
+                                root.merge-project-combo-open = false;
+                                root.merge-single-source-open = false;
+                                root.merge-single-target-open = false;
+                            }
+                        }
+                        VerticalLayout {
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "快捷合并"; color: Theme.t1; font-size: 20px; font-weight: 600; vertical-alignment: center; }
+                            VerticalLayout { alignment: center; Badge { text: "Develop → Master"; tone: "pur"; } }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "项目"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                            ComboSelect {
+                                width: 280px;
+                                combo-text <=> root.merge-project-combo-text;
+                                open: root.merge-project-combo-open;
+                                placeholder: "搜索项目名称或路径…";
+                                query-edited(t) => { root.merge-project-query-changed(t); }
+                                toggle-open() => { root.merge-project-combo-open = !root.merge-project-combo-open; }
+                            }
+                        }
+
+                        Text { text: root.merge-project-selected-label == "" ? "请搜索并选择项目" : "已选项目：" + root.merge-project-selected-label; color: Theme.t3; font-size: 12px; overflow: elide; }
+                        Text { text: root.merge-options-status; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                        Card {
+                            VerticalLayout {
+                                padding: 16px; spacing: 14px;
+                                HorizontalLayout {
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Rectangle {
+                                        width: 340px; border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: rgba(185, 139, 249, 0.55);
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 4px;
+                                            Text { text: "源分支 / SOURCE"; color: Theme.t3; font-size: 12px; }
+                                            Text { text: "develop"; color: Theme.t1; font-size: 17px; font-weight: 600; }
+                                            Text { text: "远端源 · origin/develop（以本次 Fetch 快照为准）"; color: Theme.t3; font-size: 12px; }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        width: 110px; alignment: center; spacing: 4px;
+                                        HorizontalLayout { alignment: center; Icon { name: "zap"; size: 18px; tint: Theme.pur; } }
+                                        HorizontalLayout { alignment: center; Rectangle { width: 64px; height: 2px; border-radius: 1px; background: @linear-gradient(90deg, Theme.pur 0%, Theme.acc 100%); } }
+                                        Text { text: "隔离准备"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        width: 340px; border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: rgba(76, 141, 255, 0.55);
+                                        VerticalLayout {
+                                            padding: 14px; spacing: 4px;
+                                            Text { text: "目标分支 / TARGET"; color: Theme.t3; font-size: 12px; }
+                                            Text { text: "master"; color: Theme.t1; font-size: 17px; font-weight: 600; }
+                                            Text { text: "远端基线 · origin/master（以本次 Fetch 快照为准）"; color: Theme.t3; font-size: 12px; }
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    GButton { text: "使用 develop → master 准备"; kind: "pri"; icon: "zap"; enabled: !root.busy && !root.merge-options-loading && root.merge-project-selected-label != ""; clicked => { root.start-quick-merge(); } }
+                                    GButton { text: "前往单项目合并自选分支"; kind: "ghost"; clicked => { root.navigate(Page.SingleMerge); } }
+                                }
+                                Callout { tone: "info"; text: "与单项目合并使用同一真实合并引擎与同一安全契约：先 Fetch，再隔离计算，结果锚定到 refs/gfm/result/<tx>。"; }
+                            }
+                        }
+
+                        if (root.result-visible) : Card {
+                            border-color: root.result-ok ? rgba(63, 185, 80, 0.45) : rgba(255, 138, 122, 0.55);
+                            VerticalLayout {
+                                padding: 16px; spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.result-title; color: root.result-ok ? Theme.ok-fg : Theme.err-fg; font-weight: 600; horizontal-stretch: 1; wrap: word-wrap; }
+                                    if (root.result-form != "") : Badge { text: root.result-form; tone: root.result-ok ? "ok" : "err"; }
+                                }
+                                if (root.result-attribution != "") : KVRow { label: "操作归属"; value: root.result-attribution; value-color: Theme.t2; }
+                                if (root.result-oid != "") : KVRow { label: "结果 OID"; value: root.result-oid; }
+                                if (root.result-ref != "") : KVRow { label: "私有锚点"; value: root.result-ref; value-color: Theme.pur-fg; }
+                                if (root.result-conflicts != "") : Text { text: "冲突文件：\n" + root.result-conflicts; color: Theme.err-fg; font-size: 12px; wrap: word-wrap; }
+                                if (root.result-hint != "") : Rectangle {
+                                    background: Theme.bg-log; border-radius: 6px; border-width: 1px; border-color: Theme.stroke-sub;
+                                    HorizontalLayout { padding: 10px; Text { text: root.result-hint; color: #8fc2ff; wrap: word-wrap; font-size: 12px; } }
+                                }
+                            }
+                        }
+                        }
+                        // 项目下拉覆盖层：与页头组合框右对齐，位于其正下方（面板加宽便于浏览）
+                        if root.merge-project-combo-open : DropdownPanel {
+                            x: parent.width - 380px;
+                            y: 38px;
+                            width: 380px;
+                            options: root.merge-project-options;
+                            chosen(i) => { root.merge-project-combo-open = false; root.merge-project-chosen(i); }
+                        }
+                    }
+
+                    // ==================== 08 批量合并（对标 08-batch-merge.png） ====================
+                    if (root.active-page == Page.BatchMerge) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "批量合并"; color: Theme.t1; font-size: 20px; font-weight: 600; }
+                                Text { text: "全员准备通过并冻结屏障后，严格串行逐成员提交；任何失败立即停止后续，重启后绝不续发。"; color: Theme.t3; font-size: 12px; }
+                            }
+                            VerticalLayout { alignment: center; Badge { text: "已选 \{root.batch-project-count} 项"; tone: "info"; } }
+                            VerticalLayout { alignment: center; Badge { text: root.batch-state; tone: root.batch-can-commit ? "warn" : "mut"; } }
+                        }
+
+                        // 参数与三步控制卡
+                        Card {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: 16px; spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout { spacing: 4px; horizontal-stretch: 1; FieldLabel { text: "源分支（全部成员相同）"; } ComboBox { model: root.source-options; current-index: root.merge-source-index; selected => { root.merge-source-index = self.current-index; root.batch-source-chosen(self.current-index); }; enabled: root.source-options.length > 1; } }
+                                    VerticalLayout { spacing: 4px; horizontal-stretch: 1; FieldLabel { text: "目标分支"; } ComboBox { model: root.target-options; current-index: root.merge-target-index; selected => { root.merge-target-index = self.current-index; root.batch-target-chosen(self.current-index); }; enabled: root.target-options.length > 1; } }
+                                    VerticalLayout { alignment: end; GButton { text: "① 准备全员"; kind: "pri"; icon: "merge"; enabled: !root.busy && !root.merge-options-loading && root.batch-project-count > 0 && root.merge-source-index > 0 && root.merge-target-index > 0; clicked => { root.start-batch-prepare(); } } }
+                                    VerticalLayout { alignment: end; GButton { text: "② 冻结批次"; enabled: root.batch-can-freeze && !root.busy; clicked => { root.batch-freeze(); } } }
+                                    VerticalLayout { alignment: end; GButton { text: "③ 确认提交"; kind: "pri"; icon: "check"; enabled: root.batch-can-commit && !root.busy; clicked => { root.batch-commit(); } } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "批次：" + (root.batch-id == "" ? "尚未创建" : root.batch-id); color: Theme.t2; font-size: 12px; }
+                                    if (root.batch-summary != "") : Text { text: "· " + root.batch-summary; color: Theme.warn-fg; font-size: 12px; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: (root.merge-local-source ? "本地源" : "远端源") + " · " + (root.merge-remote-baseline ? "远端基线" : "本地基线") + (root.merge-project-selected-label != "" ? " · 参考项目：" + root.merge-project-selected-label : " · 勾选项目后自动载入参考分支"); color: Theme.t3; font-size: 11px; overflow: elide; }
+                                }
+                            }
+                        }
+
+                        // 成员勾选表
+                        Card {
+                            vertical-stretch: 0;
+                            clip: true;
+                            VerticalLayout {
+                                HorizontalLayout {
+                                    vertical-stretch: 0;
+                                    padding-left: 16px; padding-right: 16px; padding-top: 12px; padding-bottom: 12px;
+                                    Text { text: "勾选纳入批次的 Valid 项目"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                    Text { text: "当前已选 \{root.batch-project-count} 个"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                                }
+                                Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                Rectangle {
+                                    height: 34px;
+                                    vertical-stretch: 0;
+                                    VerticalLayout {
+                                        HorizontalLayout {
+                                            padding-left: 16px; padding-right: 16px; spacing: 12px; vertical-stretch: 1;
+                                            Text { text: "选"; color: Theme.t3; font-size: 12px; width: 28px; vertical-alignment: center; }
+                                            Text { text: "项目"; color: Theme.t3; font-size: 12px; horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; vertical-alignment: center; overflow: elide; }
+                                            Text { text: "当前分支"; color: Theme.t3; font-size: 12px; width: 130px; vertical-alignment: center; }
+                                            Text { text: "状态"; color: Theme.t3; font-size: 12px; width: 96px; vertical-alignment: center; }
+                                        }
+                                        Rectangle { height: 1px; background: Theme.stroke; }
+                                    }
+                                }
+                                for p in root.projects: Rectangle {
+                                    height: 48px;
+                                    vertical-stretch: 0;
+                                    background: p.batch-selected ? rgba(76, 141, 255, 0.08) : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                        VerticalLayout { width: 28px; alignment: center; GCheckBox { checked: p.batch-selected; enabled: p.status == "Valid"; toggled(_) => { root.toggle-batch(p.id); } } }
+                                        VerticalLayout {
+                                            horizontal-stretch: 2; min-width: 0px; preferred-width: 0px; alignment: center; spacing: 2px;
+                                            Text { text: p.name; color: p.status == "Valid" ? Theme.t1 : Theme.t3; font-size: 13px; font-weight: 600; min-width: 0px; overflow: elide; }
+                                            Text { text: p.path; color: Theme.t3; font-size: 11px; min-width: 0px; overflow: elide; }
+                                        }
+                                        Text { text: p.branch == "" ? "—" : p.branch; color: Theme.t2; font-size: 12px; width: 130px; vertical-alignment: center; overflow: elide; }
+                                        VerticalLayout { width: 96px; alignment: center; HorizontalLayout { alignment: start; Badge { text: p.status-label; tone: p.status == "Valid" ? "ok" : "warn"; } } }
+                                    }
+                                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                }
+                            }
+                        }
+
+                        // 成员进度表
+                        if (root.batch-rows.length > 0) : Card {
+                            vertical-stretch: 0;
+                            clip: true;
+                            VerticalLayout {
+                                HorizontalLayout {
+                                    vertical-stretch: 0;
+                                    padding-left: 16px; padding-right: 16px; padding-top: 12px; padding-bottom: 12px;
+                                    Text { text: "成员进度（严格串行）"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                    Badge { text: root.batch-state; tone: "info"; }
+                                }
+                                Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                for m in root.batch-rows: Rectangle {
+                                    height: 42px;
+                                    vertical-stretch: 0;
+                                    HorizontalLayout {
+                                        padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                        Text { text: m.seq; color: Theme.t3; width: 36px; vertical-alignment: center; }
+                                        Text { text: m.project; color: Theme.t1; font-weight: 600; width: 220px; vertical-alignment: center; overflow: elide; }
+                                        VerticalLayout {
+                                            width: 130px; alignment: center;
+                                            HorizontalLayout {
+                                                alignment: start;
+                                                Badge { text: m.state; tone: m.state == "LocalPending" ? "ok" : (m.state == "Prepared" ? "info" : "err"); }
+                                            }
+                                        }
+                                        Text { text: m.detail; color: Theme.t3; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                    }
+                                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 09 批量删除（对标 09-batch-delete.png） ====================
+                    if (root.active-page == Page.BatchDelete) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "批量删除分支"; color: Theme.t1; font-size: 20px; font-weight: 600; }
+                            Text { text: "先检查每个仓库及实际端点；预检判定与勾选范围分开。"; color: Theme.t3; font-size: 12px; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            vertical-stretch: 0;
+                            alignment: stretch;
+
+                            Card {
+                                width: 340px;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 12px;
+                                    Text { text: "删除条件"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        FieldLabel { text: "分支名称（逐字匹配确认）"; }
+                                        LineEdit { text <=> root.input-delete-confirm; placeholder-text: "例如 feature/old-checkout"; }
+                                    }
+                                    GCheckBox { label: "删除本地分支（禁用）"; checked: false; enabled: false; }
+                                    Text { text: "普通仓库的已合并、未检出或引用 CAS 都不能证明外部排他；本地删除禁用。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                    Callout {
+                                        tone: "err";
+                                        text: "远端删除仅允许已验证的仓库、实际端点及传输组合。当前服务端删除旧值语义证据集为空，一律门禁阻断。";
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 12px;
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        Text { text: "冻结预检快照"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Badge { text: "\{root.projects.length} 个项目 · 本地可删 0"; tone: "mut"; }
+                                    }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                    for p in root.projects: Rectangle {
+                                        height: 44px;
+                                        vertical-stretch: 0;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 2; alignment: center;
+                                                Text { text: p.name; color: Theme.t1; font-weight: 600; font-size: 13px; overflow: elide; }
+                                                Text { text: p.path; color: Theme.t3; font-size: 11px; overflow: elide; }
+                                            }
+                                            VerticalLayout { width: 110px; alignment: center; HorizontalLayout { alignment: start; Badge { text: "无排他 · 禁用"; tone: "mut"; } } }
+                                            VerticalLayout { width: 120px; alignment: center; HorizontalLayout { alignment: start; Badge { text: "远端门禁阻断"; tone: "warn"; } } }
+                                        }
+                                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                    }
+                                    if (root.projects.length == 0) : Text { text: "尚未添加项目；请先前往「项目管理」添加仓库。"; color: Theme.t3; font-size: 12px; }
+                                    Rectangle { vertical-stretch: 1; }
+                                    HorizontalLayout {
+                                        Rectangle { horizontal-stretch: 1; }
+                                        GButton { text: "删除远端分支（门禁阻断）"; kind: "danger"; icon: "trash"; enabled: false; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 10 操作历史与执行进度（对标 10-history-progress.png） ====================
+                    if (root.active-page == Page.History) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "操作历史与执行进度"; color: Theme.t1; font-size: 20px; font-weight: 600; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                VerticalLayout { alignment: center; Icon { name: "search"; size: 15px; tint: Theme.t3; } }
+                                VerticalLayout {
+                                    alignment: center;
+                                    LineEdit { width: 200px; height: 32px; text <=> root.history-search; placeholder-text: "搜索项目 / 操作…"; edited => { root.filter-changed(); } }
+                                }
+                            }
+                            VerticalLayout { alignment: center; Chip { text: "全部"; active: root.history-filter == 0; clicked => { root.history-filter = 0; root.filter-changed(); } } }
+                            VerticalLayout { alignment: center; Chip { text: "成功"; active: root.history-filter == 1; clicked => { root.history-filter = 1; root.filter-changed(); } } }
+                            VerticalLayout { alignment: center; Chip { text: "冲突 / 失败"; active: root.history-filter == 2; clicked => { root.history-filter = 2; root.filter-changed(); } } }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            vertical-stretch: 0;
+                            alignment: stretch;
+
+                            // 左栏：历史记录列表
+                            Card {
+                                horizontal-stretch: 2;
+                                clip: true;
+                                VerticalLayout {
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        padding-left: 16px; padding-right: 16px; padding-top: 12px; padding-bottom: 12px;
+                                        Text { text: "历史记录"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Text { text: "\{root.filtered-ops.length} / \{root.history-ops.length} 条"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                                    }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                    for o[i] in root.filtered-ops: Rectangle {
+                                        height: 54px;
+                                        vertical-stretch: 0;
+                                        background: i == root.selected-op-index ? rgba(76, 141, 255, 0.12) : (ota.has-hover ? Theme.bg-hover : transparent);
+                                        ota := TouchArea {
+                                            width: 100%; height: 100%;
+                                            mouse-cursor: pointer;
+                                            clicked => { root.selected-op-index = i; }
+                                            HorizontalLayout {
+                                                padding-left: 14px; padding-right: 14px; spacing: 10px;
+                                                Text { text: "#" + o.id; color: Theme.t3; font-size: 12px; width: 42px; vertical-alignment: center; }
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                                    Text { text: o.op-type + " · " + o.project; color: Theme.t1; font-size: 13px; font-weight: 600; overflow: elide; }
+                                                    Text { text: o.detail; color: Theme.t3; font-size: 11px; overflow: elide; }
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Badge {
+                                                        text: o.status;
+                                                        tone: o.status == "success" ? "ok" : (o.status == "conflict" ? "warn" : "err");
+                                                    }
+                                                }
+                                            }
+                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                        }
+                                    }
+                                    if (root.filtered-ops.length == 0) : VerticalLayout {
+                                        padding: 24px; spacing: 6px;
+                                        Text { text: "暂无操作记录"; color: Theme.t1; font-size: 13px; font-weight: 600; horizontal-alignment: center; }
+                                        Text { text: "所有扫描、合并、批次状态会实时落库并在此显示。"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+
+                            // 右栏：事务四维详情（4 格总结 + 完整事务表）
+                            Card {
+                                horizontal-stretch: 3;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 12px;
+                                    HorizontalLayout {
+                                        vertical-stretch: 0;
+                                        Text { text: "事务四维状态（远端效果 / 观测 / 本地应用 / 清理）"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Badge { text: "\{root.transactions.length} 笔事务"; tone: "mut"; }
+                                    }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+
+                                    if (root.transactions.length > 0) : VerticalLayout {
+                                        spacing: 12px;
+                                        // 选中事务四维汇总卡（2x2 网格，对标 10-history-progress.png）
+                                        for t[idx] in root.transactions: VerticalLayout {
+                                            visible: idx == root.selected-tx-index;
+                                            height: idx == root.selected-tx-index ? 180px : 0px;
+                                            spacing: 10px;
+                                            if (idx == root.selected-tx-index) : HorizontalLayout {
+                                                spacing: 8px;
+                                                Text { text: t.project + " · " + t.target; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; }
+                                                Badge { text: t.phase; tone: t.phase == "Closed" ? "ok" : (t.phase == "NeedsReview" ? "err" : "info"); }
+                                            }
+                                            if (idx == root.selected-tx-index) : Text { text: t.id + (t.result-ref == "" ? "" : "  ·  " + t.result-ref); color: Theme.pur-fg; font-size: 12px; overflow: elide; }
+                                            if (idx == root.selected-tx-index) : HorizontalLayout {
+                                                spacing: 10px;
+                                                Rectangle {
+                                                    horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                                    VerticalLayout { padding: 10px; spacing: 3px; FieldLabel { text: "远端效果"; } Text { text: t.effect; color: t.effect == "Unknown" ? Theme.err-fg : Theme.t1; font-weight: 600; font-size: 13px; } }
+                                                }
+                                                Rectangle {
+                                                    horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                                    VerticalLayout { padding: 10px; spacing: 3px; FieldLabel { text: "当前远端观测"; } Text { text: t.observation; color: Theme.t2; font-weight: 600; font-size: 13px; } }
+                                                }
+                                            }
+                                            if (idx == root.selected-tx-index) : HorizontalLayout {
+                                                spacing: 10px;
+                                                Rectangle {
+                                                    horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                                    VerticalLayout { padding: 10px; spacing: 3px; FieldLabel { text: "本地应用"; } Text { text: t.local; color: t.local == "Pending" ? Theme.warn-fg : (t.local == "Applied" ? Theme.ok-fg : Theme.t2); font-weight: 600; font-size: 13px; } }
+                                                }
+                                                Rectangle {
+                                                    horizontal-stretch: 1; border-radius: 6px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
+                                                    VerticalLayout { padding: 10px; spacing: 3px; FieldLabel { text: "清理状态"; } Text { text: t.cleanup; color: Theme.t2; font-weight: 600; font-size: 13px; } }
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                        Text { text: "全部事务（点击某行切换上方四维详情）"; color: Theme.t3; font-size: 12px; }
+                                        for t[idx] in root.transactions: Rectangle {
+                                            height: 40px;
+                                            vertical-stretch: 0;
+                                            background: idx == root.selected-tx-index ? rgba(76, 141, 255, 0.10) : (tta.has-hover ? Theme.bg-hover : transparent);
+                                            tta := TouchArea {
+                                                width: 100%; height: 100%;
+                                                mouse-cursor: pointer;
+                                                clicked => { root.selected-tx-index = idx; }
+                                                HorizontalLayout {
+                                                    padding-left: 10px; padding-right: 10px; spacing: 8px;
+                                                    Text { text: t.id; color: Theme.t1; width: 150px; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: t.project; color: Theme.t2; horizontal-stretch: 1; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: t.phase; color: Theme.acc; width: 88px; font-size: 11px; vertical-alignment: center; }
+                                                    Text { text: t.local; color: t.local == "Pending" ? Theme.warn-fg : Theme.t2; width: 82px; font-size: 11px; vertical-alignment: center; }
+                                                    Text { text: t.cleanup; color: Theme.t3; width: 66px; font-size: 11px; vertical-alignment: center; }
+                                                }
+                                                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                            }
+                                        }
+                                    }
+
+                                    if (root.transactions.length == 0) : VerticalLayout {
+                                        padding: 24px; spacing: 6px;
+                                        Text { text: "暂无事务记录"; color: Theme.t1; font-size: 13px; font-weight: 600; horizontal-alignment: center; }
+                                        Text { text: "执行一次「合并准备」后，事务阶段与四维结果会持久化并显示在这里。"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+
+                    // ==================== 11 设置（对标 11-settings.png） ====================
+                    if (root.active-page == Page.Settings) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 2px;
+                                Text { text: "设置"; color: Theme.t1; font-size: 20px; font-weight: 600; }
+                                Text { text: "设置项写入本地 SQLite settings 表；支持重启自动恢复。"; color: Theme.t3; font-size: 12px; }
+                            }
+                            GButton { text: "保存设置"; kind: "pri"; icon: "check"; clicked => { root.save-settings(); } }
+                        }
+
+                        // Git 环境卡
+                        Card {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: 16px; spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    VerticalLayout { alignment: center; Icon { name: "check"; size: 16px; tint: root.git-ok ? Theme.ok : Theme.warn; } }
+                                    Text { text: "Git 环境"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                    Badge { text: root.git-version; tone: root.git-ok ? "ok" : "warn"; }
+                                }
+                                Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Text { text: "git.exe 路径"; color: Theme.t2; font-size: 13px; width: 120px; vertical-alignment: center; }
+                                    LineEdit { horizontal-stretch: 1; text <=> root.input-git-path; placeholder-text: "留空自动搜索 PATH 与常见安装目录（如 C:\\Program Files\\Git\\cmd\\git.exe）"; }
+                                    GButton { text: "重新检测"; icon: "refresh"; clicked => { root.detect-git(); } }
+                                }
+                                Text { text: "Git ≥2.25 为只读基线；≥2.38 且应用内临时夹具（porcelain v2 / worktree -z / merge-tree -z / commit-tree）通过后才启用快速合并引擎。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                            }
+                        }
+
+                        // 数据与字体许可卡
+                        Card {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: 16px; spacing: 12px;
+                                Text { text: "数据存储、安全策略与字体许可"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                KVRow { label: "数据目录"; value: "%LOCALAPPDATA%\\GitFlowManager（仅本地卷；UNC/网络盘拒绝；instance.lock 独占防双开）"; }
+                                KVRow { label: "数据保留策略"; value: "项目移除仅归档不删盘；路径失效记录不自动删除；版本升级不清空已有数据。"; }
+                                // 《MiSans 字体知识产权许可协议》要求：在软件中特别注明使用了 MiSans 字体。
+                                KVRow { label: "界面字体"; value: "MiSans（小米科技有限责任公司）。依据《MiSans 字体知识产权许可协议》嵌入本软件；许可全文见发布包 assets/fonts/LICENSE-MiSans.pdf。"; }
+                            }
+                        }
+                    }
+
+                    // ==================== 12 重启恢复 ====================
+                    if (root.active-page == Page.Recovery) : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 16px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "重启恢复机制"; color: Theme.t1; font-size: 20px; font-weight: 600; }
+                            Text { text: "严格执行启动租约轮换与中断隔离，绝不静默续发未完结动作。"; color: Theme.t3; font-size: 12px; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 8px;
+                                    Text { text: "boot_id 租约轮换"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                    Text { text: "每次启动写入全新 boot_id，并把旧启动周期遗留租约全部标记为 stale。"; color: Theme.t2; font-size: 12px; wrap: word-wrap; }
+                                }
+                            }
+                            Card {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 16px; spacing: 8px;
+                                    Text { text: "批次停发与锚点保留"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                    Text { text: "在途批次自动置为 Stopping，绝不续发原批次；已锚定的 refs/gfm/result/* 与 Unknown 记录完整保留。"; color: Theme.t2; font-size: 12px; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+
+        // 底部状态栏（28px + 1px 顶分隔线）
+        Rectangle {
+            height: 28px;
+            background: Theme.bg-layer;
+            VerticalLayout {
+                Rectangle { height: 1px; background: Theme.stroke-sub; }
+                HorizontalLayout {
+                    padding-left: 14px; padding-right: 14px; spacing: 16px; vertical-stretch: 1;
+                    Text { text: "真实 Git 引擎 · 结果只锚定私有引用"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                    Text { text: root.git-version; color: root.git-ok ? Theme.ok-fg : Theme.warn-fg; font-size: 12px; vertical-alignment: center; }
+                    Text { text: root.db-status; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.busy: Text { text: "后台任务执行中…"; color: Theme.warn-fg; font-size: 12px; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+
+    // Toast（对标 .gfm-toast：左侧 3px 强调条，支持点击关闭）
+    if (root.toast != "") : Rectangle {
+        x: root.width - 440px; y: 52px; width: 420px; height: max(50px, toast-layout.preferred-height);
+        background: Theme.bg-layer;
+        border-width: 1px; border-color: Theme.stroke; border-radius: 6px;
+        toast-layout := HorizontalLayout {
+            Rectangle { width: 3px; background: Theme.acc; border-radius: 2px; }
+            HorizontalLayout {
+                padding: 10px; spacing: 8px; horizontal-stretch: 1;
+                Text { text: root.toast; color: Theme.t1; font-size: 12px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+                Text { text: "×"; color: toast-touch.has-hover ? Theme.t1 : Theme.t3; font-size: 20px; vertical-alignment: center; }
+            }
+        }
+        toast-touch := TouchArea {
+            width: 100%; height: 100%;
+            mouse-cursor: pointer;
+            clicked => { root.toast = ""; }
+        }
+    }
+}

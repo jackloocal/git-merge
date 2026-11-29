@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GitFlow Manager · 高保真 UI 设计画廊（19 基线 + 12 状态变体）</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg-app:#141619;--bg-layer:#1d2025;--bg-card:#23262c;--bg-hover:#2a2e35;--bg-active:#31363e;
+  --stroke:#33383f;--stroke-sub:#2a2e34;--t1:#e9ecf1;--t2:#a6adb8;--t3:#96a0ad;
+  --acc:#4c8dff;--ok:#3fb950;--warn:#d9a21b;--err:#f0614f;--pur:#b98bf9;
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",monospace;
+}
+body{font-family:var(--font);font-size:13px;line-height:1.5;color:var(--t1);background:var(--bg-app);padding:28px}
+header.top{max-width:1296px;margin:0 auto}
+header.top h1{font-size:20px}
+header.top p{color:var(--t2);margin-top:6px;font-size:14px}
+header.top .meta{color:var(--t2);font-size:14px;margin-top:8px;line-height:1.65}
+header.top .meta code{font-family:var(--mono);font-size:12px;color:var(--t2)}
+.legend{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.legend span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--t2);border:1px solid var(--stroke-sub);border-radius:4px;padding:2px 8px;background:var(--bg-layer)}
+.legend i{width:8px;height:8px;border-radius:50%;display:inline-block}
+h2.sec{max-width:1296px;margin:26px auto 0;font-size:15px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h2.sec .hint{font-size:12px;font-weight:400;color:var(--t3)}
+.grid{max-width:1296px;margin:14px auto 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:18px}
+.grid.tight{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.shot{background:var(--bg-layer);border:1px solid var(--stroke-sub);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.shot .bar{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--stroke-sub)}
+.shot .bar .no{font-family:var(--mono);font-size:12px;color:var(--acc);border:1px solid color-mix(in srgb,var(--acc) 40%,transparent);border-radius:4px;padding:1px 6px}
+.shot .bar b{font-size:12.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shot .bar .tag{margin-left:auto;font-size:12px;color:var(--t3);white-space:nowrap}
+.shot .bar .tag.err{color:var(--err)}
+.shot .bar .tag.warn{color:var(--warn)}
+.shot .bar .tag.ok{color:var(--ok)}
+.shot .bar .tag.pur{color:var(--pur)}
+.frame{position:relative;width:100%;aspect-ratio:1440/900;overflow:hidden;background:var(--bg-app)}
+.frame iframe{width:1440px;height:900px;border:0;transform-origin:0 0;position:absolute;left:0;top:0}
+.shot .links{display:flex;border-top:1px solid var(--stroke-sub)}
+.shot a.open{display:block;flex:1;padding:8px;color:var(--t2);text-decoration:none;font-size:12px;text-align:center}
+.shot a.open:hover{background:var(--bg-hover);color:var(--t1)}
+.shot a.open+a.open{border-left:1px solid var(--stroke-sub)}
+.shot .desc{padding:7px 12px;color:var(--t3);font-size:12px;border-top:1px solid var(--stroke-sub);line-height:1.5}
+footer{max-width:1296px;margin:24px auto 0;color:var(--t2);font-size:14px;line-height:1.7}
+@media (max-width:760px){body{padding:16px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>GitFlow Manager · 高保真 UI 设计画廊</h1>
+  <p>Rust + Slint 原生 Windows Git 分支管理工具 · 19 张基线页 + 12 张状态变体，共 31 张自包含 HTML。主画布 1440×900，深色 Fluent 默认，中文界面。</p>
+  <div class="meta">
+    查看约定：<code>index.html</code>（本页）→ 任意 <code>NN-*.html</code>。所有页面均为离线自包含（无外部字体/脚本/图片），URL 直接可分享。<br>
+    示例数据：所有页面均为<b>设计稿示例数据</b>，不连接真实仓库、不调用 Git、不写文件；页脚有「示例数据 · 不执行真实 Git」标注。危险操作仅演示可达性（对话框、逐字确认、禁用原因）。<br>
+    基线：Git 2.38；2.25–2.37 为能力受限的经典模式（不自动回退）。状态术语严格区分<b>服务器确认</b> / <b>当前远端观测</b> / <b>结果未知</b>。
+  </div>
+  <div class="legend">
+    <span><i style="background:#3fb950"></i>恢复 / 成功态</span>
+    <span><i style="background:#d9a21b"></i>风险 / 部分成功</span>
+    <span><i style="background:#f0614f"></i>异常 / 阻断</span>
+    <span><i style="background:#b98bf9"></i>合并流程</span>
+    <span><i style="background:#96a0ad"></i>空态 / 常规</span>
+    <span>缩略图为实时 iframe 渲染；单页独立打开为 1440×900</span>
+  </div>
+</header>
+
+<h2 class="sec">基线 19 页 <span class="hint">评审问题已落到对应页面；08 现为「Prepare 冲突 · 零推送」，19 为「推送部分成功」</span></h2>
+<div class="grid">
+  <div class="shot">
+      <div class="bar"><span class="no">01</span><b>首次启动引导</b><span class="tag ok">恢复态</span></div>
+      <div class="frame"><iframe loading="lazy" src="01-%E9%A6%96%E6%AC%A1%E5%90%AF%E5%8A%A8%E5%BC%95%E5%AF%BC.html" title="首次启动引导" tabindex="-1"></iframe></div>
+      <div class="desc">三步向导：Git 检测 → 添加项目（扫描进行中）→ 完成</div>
+      <div class="links"><a class="open" href="01-%E9%A6%96%E6%AC%A1%E5%90%AF%E5%8A%A8%E5%BC%95%E5%AF%BC.html">独立打开 1440×900</a><a class="open" href="01-%E9%A6%96%E6%AC%A1%E5%90%AF%E5%8A%A8%E5%BC%95%E5%AF%BC.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">02</span><b>软件主界面</b><span class="tag ">常规</span></div>
+      <div class="frame"><iframe loading="lazy" src="02-%E4%B8%BB%E7%95%8C%E9%9D%A2.html" title="软件主界面" tabindex="-1"></iframe></div>
+      <div class="desc">统计条 + 项目总览 + 快速操作 + 最近操作</div>
+      <div class="links"><a class="open" href="02-%E4%B8%BB%E7%95%8C%E9%9D%A2.html">独立打开 1440×900</a><a class="open" href="02-%E4%B8%BB%E7%95%8C%E9%9D%A2.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">03</span><b>项目管理</b><span class="tag ">常规</span></div>
+      <div class="frame"><iframe loading="lazy" src="03-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86.html" title="项目管理" tabindex="-1"></iframe></div>
+      <div class="desc">根目录区 + 项目表 + 扫描进度 + 路径失效行</div>
+      <div class="links"><a class="open" href="03-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86.html">独立打开 1440×900</a><a class="open" href="03-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">04</span><b>Git 项目详情</b><span class="tag ">常规</span></div>
+      <div class="frame"><iframe loading="lazy" src="04-%E9%A1%B9%E7%9B%AE%E8%AF%A6%E6%83%85.html" title="Git 项目详情" tabindex="-1"></iframe></div>
+      <div class="desc">信息卡 + Tabs + 最近提交 + 工作区状态 + 门禁/待应用</div>
+      <div class="links"><a class="open" href="04-%E9%A1%B9%E7%9B%AE%E8%AF%A6%E6%83%85.html">独立打开 1440×900</a><a class="open" href="04-%E9%A1%B9%E7%9B%AE%E8%AF%A6%E6%83%85.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">05</span><b>本地及远程分支管理</b><span class="tag warn">风险态</span></div>
+      <div class="frame"><iframe loading="lazy" src="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html" title="本地及远程分支管理" tabindex="-1"></iframe></div>
+      <div class="desc">分区表 + ahead/behind + 批量勾选 + 远程删除逐字确认</div>
+      <div class="links"><a class="open" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html">独立打开 1440×900</a><a class="open" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">06</span><b>单项目合并</b><span class="tag pur">合并流</span></div>
+      <div class="frame"><iframe loading="lazy" src="06-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6.html" title="单项目合并" tabindex="-1"></iframe></div>
+      <div class="desc">Source→Target + 预检 + 强制 Fetch/不自动快进/门禁说明</div>
+      <div class="links"><a class="open" href="06-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6.html">独立打开 1440×900</a><a class="open" href="06-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">07</span><b>Develop → Master 快捷合并</b><span class="tag pur">合并流</span></div>
+      <div class="frame"><iframe loading="lazy" src="07-%E5%BF%AB%E6%8D%B7%E5%90%88%E5%B9%B6.html" title="Develop → Master 快捷合并" tabindex="-1"></iframe></div>
+      <div class="desc">一键合并并推送 + Fetch 状态 + 受保护横幅 + 历史</div>
+      <div class="links"><a class="open" href="07-%E5%BF%AB%E6%8D%B7%E5%90%88%E5%B9%B6.html">独立打开 1440×900</a><a class="open" href="07-%E5%BF%AB%E6%8D%B7%E5%90%88%E5%B9%B6.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">08</span><b>批量合并 · Prepare 冲突（零推送）</b><span class="tag warn">风险态</span></div>
+      <div class="frame"><iframe loading="lazy" src="08-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6.html" title="批量合并 · Prepare 冲突（零推送）" tabindex="-1"></iframe></div>
+      <div class="desc">两阶段事务：阶段一冲突 → 已准备结果清理，0 次远端写入</div>
+      <div class="links"><a class="open" href="08-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6.html">独立打开 1440×900</a><a class="open" href="08-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">09</span><b>批量删除</b><span class="tag warn">风险态</span></div>
+      <div class="frame"><iframe loading="lazy" src="09-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4.html" title="批量删除" tabindex="-1"></iframe></div>
+      <div class="desc">逐项目预检 + 不可变计数 + 全选/反选 + 逐字确认</div>
+      <div class="links"><a class="open" href="09-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4.html">独立打开 1440×900</a><a class="open" href="09-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">10</span><b>操作历史与进度结果</b><span class="tag pur">合并流</span></div>
+      <div class="frame"><iframe loading="lazy" src="10-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2%E4%B8%8E%E8%BF%9B%E5%BA%A6%E7%BB%93%E6%9E%9C.html" title="操作历史与进度结果" tabindex="-1"></iframe></div>
+      <div class="desc">阶段一零推送 / 阶段二串行推送 + 本地待应用 + 实时日志</div>
+      <div class="links"><a class="open" href="10-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2%E4%B8%8E%E8%BF%9B%E5%BA%A6%E7%BB%93%E6%9E%9C.html">独立打开 1440×900</a><a class="open" href="10-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2%E4%B8%8E%E8%BF%9B%E5%BA%A6%E7%BB%93%E6%9E%9C.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">11</span><b>软件设置</b><span class="tag ">常规</span></div>
+      <div class="frame"><iframe loading="lazy" src="11-%E8%AE%BE%E7%BD%AE.html" title="软件设置" tabindex="-1"></iframe></div>
+      <div class="desc">Git 能力 / 扫描 / 合并推送 / 界面 / 数据备份 / Worktree</div>
+      <div class="links"><a class="open" href="11-%E8%AE%BE%E7%BD%AE.html">独立打开 1440×900</a><a class="open" href="11-%E8%AE%BE%E7%BD%AE.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">12</span><b>状态 · 重启恢复</b><span class="tag ok">恢复态</span></div>
+      <div class="frame"><iframe loading="lazy" src="12-%E7%8A%B6%E6%80%81-%E9%87%8D%E5%90%AF%E6%81%A2%E5%A4%8D.html" title="状态 · 重启恢复" tabindex="-1"></iframe></div>
+      <div class="desc">数据库秒开 + 后台逐行校验 + 恢复期间只读</div>
+      <div class="links"><a class="open" href="12-%E7%8A%B6%E6%80%81-%E9%87%8D%E5%90%AF%E6%81%A2%E5%A4%8D.html">独立打开 1440×900</a><a class="open" href="12-%E7%8A%B6%E6%80%81-%E9%87%8D%E5%90%AF%E6%81%A2%E5%A4%8D.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">13</span><b>状态 · 路径不可用</b><span class="tag err">异常态</span></div>
+      <div class="frame"><iframe loading="lazy" src="13-%E7%8A%B6%E6%80%81-%E8%B7%AF%E5%BE%84%E4%B8%8D%E5%8F%AF%E7%94%A8.html" title="状态 · 路径不可用" tabindex="-1"></iframe></div>
+      <div class="desc">保留记录 + 重新定位/移除入口 + 可达弹窗</div>
+      <div class="links"><a class="open" href="13-%E7%8A%B6%E6%80%81-%E8%B7%AF%E5%BE%84%E4%B8%8D%E5%8F%AF%E7%94%A8.html">独立打开 1440×900</a><a class="open" href="13-%E7%8A%B6%E6%80%81-%E8%B7%AF%E5%BE%84%E4%B8%8D%E5%8F%AF%E7%94%A8.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">14</span><b>状态 · 重新定位弹窗</b><span class="tag ">常规</span></div>
+      <div class="frame"><iframe loading="lazy" src="14-%E7%8A%B6%E6%80%81-%E9%87%8D%E6%96%B0%E5%AE%9A%E4%BD%8D%E5%BC%B9%E7%AA%97.html" title="状态 · 重新定位弹窗" tabindex="-1"></iframe></div>
+      <div class="desc">旧新路径 + 有效性校验 + 去重 + 保存后仍只读</div>
+      <div class="links"><a class="open" href="14-%E7%8A%B6%E6%80%81-%E9%87%8D%E6%96%B0%E5%AE%9A%E4%BD%8D%E5%BC%B9%E7%AA%97.html">独立打开 1440×900</a><a class="open" href="14-%E7%8A%B6%E6%80%81-%E9%87%8D%E6%96%B0%E5%AE%9A%E4%BD%8D%E5%BC%B9%E7%AA%97.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">15</span><b>状态 · 数据库初始化</b><span class="tag ">常规</span></div>
+      <div class="frame"><iframe loading="lazy" src="15-%E7%8A%B6%E6%80%81-%E6%95%B0%E6%8D%AE%E5%BA%93%E5%88%9D%E5%A7%8B%E5%8C%96.html" title="状态 · 数据库初始化" tabindex="-1"></iframe></div>
+      <div class="desc">首次建库步骤日志（仅一次）</div>
+      <div class="links"><a class="open" href="15-%E7%8A%B6%E6%80%81-%E6%95%B0%E6%8D%AE%E5%BA%93%E5%88%9D%E5%A7%8B%E5%8C%96.html">独立打开 1440×900</a><a class="open" href="15-%E7%8A%B6%E6%80%81-%E6%95%B0%E6%8D%AE%E5%BA%93%E5%88%9D%E5%A7%8B%E5%8C%96.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">16</span><b>状态 · 数据库异常</b><span class="tag err">异常态</span></div>
+      <div class="frame"><iframe loading="lazy" src="16-%E7%8A%B6%E6%80%81-%E6%95%B0%E6%8D%AE%E5%BA%93%E5%BC%82%E5%B8%B8.html" title="状态 · 数据库异常" tabindex="-1"></iframe></div>
+      <div class="desc">损坏检测 + 已验证备份 / 只读诊断 / 新建空库</div>
+      <div class="links"><a class="open" href="16-%E7%8A%B6%E6%80%81-%E6%95%B0%E6%8D%AE%E5%BA%93%E5%BC%82%E5%B8%B8.html">独立打开 1440×900</a><a class="open" href="16-%E7%8A%B6%E6%80%81-%E6%95%B0%E6%8D%AE%E5%BA%93%E5%BC%82%E5%B8%B8.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">17</span><b>状态 · Git 未安装</b><span class="tag err">异常态</span></div>
+      <div class="frame"><iframe loading="lazy" src="17-%E7%8A%B6%E6%80%81-Git%E6%9C%AA%E5%AE%89%E8%A3%85.html" title="状态 · Git 未安装" tabindex="-1"></iframe></div>
+      <div class="desc">探测清单 + 稳定长路径 + 手动指定 + 不需要 Git 的恢复操作</div>
+      <div class="links"><a class="open" href="17-%E7%8A%B6%E6%80%81-Git%E6%9C%AA%E5%AE%89%E8%A3%85.html">独立打开 1440×900</a><a class="open" href="17-%E7%8A%B6%E6%80%81-Git%E6%9C%AA%E5%AE%89%E8%A3%85.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">18</span><b>状态 · 合并冲突提示</b><span class="tag err">异常态</span></div>
+      <div class="frame"><iframe loading="lazy" src="18-%E7%8A%B6%E6%80%81-%E5%90%88%E5%B9%B6%E5%86%B2%E7%AA%81%E6%8F%90%E7%A4%BA.html" title="状态 · 合并冲突提示" tabindex="-1"></iframe></div>
+      <div class="desc">冲突文件表 + 工作区未受影响 + 事务引用清理说明</div>
+      <div class="links"><a class="open" href="18-%E7%8A%B6%E6%80%81-%E5%90%88%E5%B9%B6%E5%86%B2%E7%AA%81%E6%8F%90%E7%A4%BA.html">独立打开 1440×900</a><a class="open" href="18-%E7%8A%B6%E6%80%81-%E5%90%88%E5%B9%B6%E5%86%B2%E7%AA%81%E6%8F%90%E7%A4%BA.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">19</span><b>状态 · 批量部分成功</b><span class="tag warn">风险态</span></div>
+      <div class="frame"><iframe loading="lazy" src="19-%E7%8A%B6%E6%80%81-%E6%89%B9%E9%87%8F%E9%83%A8%E5%88%86%E6%88%90%E5%8A%9F.html" title="状态 · 批量部分成功" tabindex="-1"></iframe></div>
+      <div class="desc">服务器确认 / 确认失败 / 结果未知 / 未开始 四区</div>
+      <div class="links"><a class="open" href="19-%E7%8A%B6%E6%80%81-%E6%89%B9%E9%87%8F%E9%83%A8%E5%88%86%E6%88%90%E5%8A%9F.html">独立打开 1440×900</a><a class="open" href="19-%E7%8A%B6%E6%80%81-%E6%89%B9%E9%87%8F%E9%83%A8%E5%88%86%E6%88%90%E5%8A%9F.html" target="_blank" rel="noopener">新窗口打开</a></div>
+    </div>
+</div>
+
+<h2 class="sec">状态变体 12 张 <span class="hint">覆盖可达确认、批量选择、未知结果、空态、浅色、扫描与 Worktree、恢复只读</span></h2>
+<div class="grid">
+  <div class="shot">
+      <div class="bar"><span class="no">03a</span><b>项目管理 · 空态</b><span class="tag">空态</span></div>
+      <div class="frame"><iframe loading="lazy" src="03a-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86-%E7%A9%BA%E6%80%81.html" title="项目管理 · 空态" tabindex="-1"></iframe></div>
+      <div class="desc">无项目/无根目录时的双入口引导；空态不伪造示例项目</div>
+      <div class="links"><a class="open" href="03a-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86-%E7%A9%BA%E6%80%81.html">独立打开 1440×900</a><a class="open" href="03-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">05a</span><b>分支管理 · 空态</b><span class="tag">空态</span></div>
+      <div class="frame"><iframe loading="lazy" src="05a-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86-%E7%A9%BA%E6%80%81.html" title="分支管理 · 空态" tabindex="-1"></iframe></div>
+      <div class="desc">尚未 Fetch / 离线 / 校验中 / 仓库无效 四种空态区分</div>
+      <div class="links"><a class="open" href="05a-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86-%E7%A9%BA%E6%80%81.html">独立打开 1440×900</a><a class="open" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">06a</span><b>单项目合并 · 离线阻断</b><span class="tag warn">状态变体</span></div>
+      <div class="frame"><iframe loading="lazy" src="06a-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6-%E7%A6%BB%E7%BA%BF%E9%98%BB%E6%96%AD.html" title="单项目合并 · 离线阻断" tabindex="-1"></iframe></div>
+      <div class="desc">合并前 Fetch 失败 → 合并/推送全禁用，缓存值不可冒充最新</div>
+      <div class="links"><a class="open" href="06a-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6-%E7%A6%BB%E7%BA%BF%E9%98%BB%E6%96%AD.html">独立打开 1440×900</a><a class="open" href="06-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">06b</span><b>单项目合并 · 结果未知</b><span class="tag warn">状态变体</span></div>
+      <div class="frame"><iframe loading="lazy" src="06b-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6-%E6%9C%AA%E7%9F%A5%E7%BB%93%E6%9E%9C%E5%8F%AA%E8%AF%BB%E6%A0%B8%E9%AA%8C.html" title="单项目合并 · 结果未知" tabindex="-1"></iframe></div>
+      <div class="desc">确认丢失 → 只读核验（确认/观测/未知分离），禁止自动重推</div>
+      <div class="links"><a class="open" href="06b-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6-%E6%9C%AA%E7%9F%A5%E7%BB%93%E6%9E%9C%E5%8F%AA%E8%AF%BB%E6%A0%B8%E9%AA%8C.html">独立打开 1440×900</a><a class="open" href="06-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">06L</span><b>单项目合并 · 浅色主题</b><span class="tag ok">浅色</span></div>
+      <div class="frame"><iframe loading="lazy" src="06L-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6-%E6%B5%85%E8%89%B2%E4%B8%BB%E9%A2%98.html" title="单项目合并 · 浅色主题" tabindex="-1"></iframe></div>
+      <div class="desc">代表性浅色令牌页面（与深色一一对应）</div>
+      <div class="links"><a class="open" href="06L-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6-%E6%B5%85%E8%89%B2%E4%B8%BB%E9%A2%98.html">独立打开 1440×900</a><a class="open" href="06-%E5%8D%95%E9%A1%B9%E7%9B%AE%E5%90%88%E5%B9%B6.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">07a</span><b>快捷合并 · 门禁不可用</b><span class="tag warn">状态变体</span></div>
+      <div class="frame"><iframe loading="lazy" src="07a-%E5%BF%AB%E6%8D%B7%E5%90%88%E5%B9%B6-%E9%97%A8%E7%A6%81%E4%B8%8D%E5%8F%AF%E7%94%A8.html" title="快捷合并 · 门禁不可用" tabindex="-1"></iframe></div>
+      <div class="desc">无法证明旧值门禁 → 自动推送禁用，不降级、不提供忽略开关</div>
+      <div class="links"><a class="open" href="07a-%E5%BF%AB%E6%8D%B7%E5%90%88%E5%B9%B6-%E9%97%A8%E7%A6%81%E4%B8%8D%E5%8F%AF%E7%94%A8.html">独立打开 1440×900</a><a class="open" href="07-%E5%BF%AB%E6%8D%B7%E5%90%88%E5%B9%B6.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">08a</span><b>批量合并 · 推送部分成功</b><span class="tag warn">状态变体</span></div>
+      <div class="frame"><iframe loading="lazy" src="08a-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6-%E6%8E%A8%E9%80%81%E9%83%A8%E5%88%86%E6%88%90%E5%8A%9F.html" title="批量合并 · 推送部分成功" tabindex="-1"></iframe></div>
+      <div class="desc">阶段一 5/5 就绪 → 阶段二串行推送中断（确认/未接受/未知）</div>
+      <div class="links"><a class="open" href="08a-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6-%E6%8E%A8%E9%80%81%E9%83%A8%E5%88%86%E6%88%90%E5%8A%9F.html">独立打开 1440×900</a><a class="open" href="08-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">09a</span><b>批量删除 · 结果未知</b><span class="tag warn">状态变体</span></div>
+      <div class="frame"><iframe loading="lazy" src="09a-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4-%E7%BB%93%E6%9E%9C%E6%9C%AA%E7%9F%A5.html" title="批量删除 · 结果未知" tabindex="-1"></iframe></div>
+      <div class="desc">远程删除未收到确认 → 只读核验，不自动重试</div>
+      <div class="links"><a class="open" href="09a-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4-%E7%BB%93%E6%9E%9C%E6%9C%AA%E7%9F%A5.html">独立打开 1440×900</a><a class="open" href="09-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">10a</span><b>操作历史 · 空态</b><span class="tag">空态</span></div>
+      <div class="frame"><iframe loading="lazy" src="10a-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2-%E7%A9%BA%E6%80%81.html" title="操作历史 · 空态" tabindex="-1"></iframe></div>
+      <div class="desc">无记录、无运行中任务；不生成演示条目</div>
+      <div class="links"><a class="open" href="10a-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2-%E7%A9%BA%E6%80%81.html">独立打开 1440×900</a><a class="open" href="10-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2%E4%B8%8E%E8%BF%9B%E5%BA%A6%E7%BB%93%E6%9E%9C.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">11a</span><b>设置 · 扫描与 Worktree</b><span class="tag warn">状态变体</span></div>
+      <div class="frame"><iframe loading="lazy" src="11a-%E8%AE%BE%E7%BD%AE-%E6%89%AB%E6%8F%8F%E4%B8%8EWorktree.html" title="设置 · 扫描与 Worktree" tabindex="-1"></iframe></div>
+      <div class="desc">扫描进度/重叠根/全量扫描 + Worktree 归属校验清理</div>
+      <div class="links"><a class="open" href="11a-%E8%AE%BE%E7%BD%AE-%E6%89%AB%E6%8F%8F%E4%B8%8EWorktree.html">独立打开 1440×900</a><a class="open" href="11-%E8%AE%BE%E7%BD%AE.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">12a</span><b>重启恢复 · 只读浏览</b><span class="tag warn">状态变体</span></div>
+      <div class="frame"><iframe loading="lazy" src="12a-%E7%8A%B6%E6%80%81-%E6%81%A2%E5%A4%8D%E5%8F%AA%E8%AF%BB.html" title="重启恢复 · 只读浏览" tabindex="-1"></iframe></div>
+      <div class="desc">逐行校验 + 写操作禁用 + 校验失败只读入口</div>
+      <div class="links"><a class="open" href="12a-%E7%8A%B6%E6%80%81-%E6%81%A2%E5%A4%8D%E5%8F%AA%E8%AF%BB.html">独立打开 1440×900</a><a class="open" href="12-%E7%8A%B6%E6%80%81-%E9%87%8D%E5%90%AF%E6%81%A2%E5%A4%8D.html">基线页 →</a></div>
+    </div>
+  <div class="shot">
+      <div class="bar"><span class="no">17a</span><b>Git 不可用 · 项目恢复</b><span class="tag warn">状态变体</span></div>
+      <div class="frame"><iframe loading="lazy" src="17a-%E7%8A%B6%E6%80%81-Git%E4%B8%8D%E5%8F%AF%E7%94%A8-%E9%A1%B9%E7%9B%AE%E6%81%A2%E5%A4%8D.html" title="Git 不可用 · 项目恢复" tabindex="-1"></iframe></div>
+      <div class="desc">Git 锁定写操作时仍可浏览/重新定位/备份/导出</div>
+      <div class="links"><a class="open" href="17a-%E7%8A%B6%E6%80%81-Git%E4%B8%8D%E5%8F%AF%E7%94%A8-%E9%A1%B9%E7%9B%AE%E6%81%A2%E5%A4%8D.html">独立打开 1440×900</a><a class="open" href="17-%E7%8A%B6%E6%80%81-Git%E6%9C%AA%E5%AE%89%E8%A3%85.html">基线页 →</a></div>
+    </div>
+</div>
+
+<footer>
+  设计令牌与《docs/06-UI-UX设计规范.md》同源（颜色/字号/圆角/间距为 CSS custom properties）。图标全部为内联 SVG（stroke 风格），无 emoji、无外部资源、无第三方字体。<br>
+  建议的 PNG 命名与状态映射见 <code>README.md</code>；本次仅更新 HTML 与文档，<b>未重新导出或审计 PNG</b>（由主流程验证后统一导出）。
+</footer>
+
+<script>
+const pages = Array.from(document.querySelectorAll('.frame'));
+function fit(){
+  for (const f of pages) {
+    const s = f.clientWidth / 1440;
+    const iframe = f.querySelector('iframe');
+    if (iframe) iframe.style.transform = 'scale(' + s + ')';
+  }
+}
+addEventListener('resize', fit);
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) { e.target.querySelectorAll('iframe').forEach((x) => { x.loading = 'eager'; }); }
+    }
+  }, { rootMargin: '300px' });
+  pages.forEach((f) => io.observe(f));
+}
+fit();
+</script>
+</body>
+</html>

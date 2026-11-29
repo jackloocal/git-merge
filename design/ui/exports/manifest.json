@@ -1,0 +1,193 @@
+{
+  "width": 1440,
+  "height": 900,
+  "dpr": 1,
+  "files": [
+    {
+      "html": "01-首次启动引导.html",
+      "png": "01-onboarding.png",
+      "htmlSha256": "fd6c8e90e9de96b1b701fab27dbae04b74a461b0f00f1961f034e85b35913991",
+      "pngSha256": "9f9073a2d5e8388ff88d39fce4ba2dfe5027e69b5b64708a3b7662cd504d9d37"
+    },
+    {
+      "html": "02-主界面.html",
+      "png": "02-main.png",
+      "htmlSha256": "c94b4230a8c713bd94bfdb5453d8762e63740e7419217b9c74132141636fa60a",
+      "pngSha256": "fe5ff65a929292eece20562f5c6a8e4ab3aece1be6fe0f387e5f7c5a152dde78"
+    },
+    {
+      "html": "03-项目管理.html",
+      "png": "03-projects.png",
+      "htmlSha256": "2fc7eb00cba17bea7a4a3498a01eb17a42f724deca9036a618c6af2f53f1bf17",
+      "pngSha256": "8b4e369b8ad10208c6e69130e30e50c311b6710fb5e812301394ecb9857751f2"
+    },
+    {
+      "html": "03a-项目管理-空态.html",
+      "png": "03a-projects-empty.png",
+      "htmlSha256": "d43a458fbdf9edece631ee320fc07c1d8c9ac4ec56b19868bcf178b0a4ffd31b",
+      "pngSha256": "c6b88438b9b21da79362df246dc1acd0796fb58519084b37f1f24e18bfdc5373"
+    },
+    {
+      "html": "04-项目详情.html",
+      "png": "04-project-detail.png",
+      "htmlSha256": "64c86f3a10243c8bc624ee372afc36ae312ef2eb31f5cfd066c5e64453c2ab29",
+      "pngSha256": "c6d91ef413905c32587b51b8544c93365975974c484de80e3077a2565e9fa6c0"
+    },
+    {
+      "html": "05-分支管理.html",
+      "png": "05-branches.png",
+      "htmlSha256": "6727220b8f16a26bfde63ae44a0aaf5c99fbc9f16cc2622ea2a79067bbe3efc0",
+      "pngSha256": "590afe579725e0c0faf78d3b1c7c3f487c54e139a31c88f51e5635b115e072ee"
+    },
+    {
+      "html": "05a-分支管理-空态.html",
+      "png": "05a-branches-empty.png",
+      "htmlSha256": "fbf78e8c6e852cb17f1f686b70cab39fd039764da61ef8fa1df853800804cbdd",
+      "pngSha256": "1ad4379d3b5a682793ca3ca095c4a3627d8e9d3e408b9ce92e22b9475c1fc2f8"
+    },
+    {
+      "html": "06-单项目合并.html",
+      "png": "06-single-merge.png",
+      "htmlSha256": "1ffc294143e8c3267c12e6d736735570f5cec150eb625b54c868c2cd8c8a52da",
+      "pngSha256": "a9d9535c46ab11fdf08951115900172c402ab005a1dd4e23792d4671331bedf3"
+    },
+    {
+      "html": "06L-单项目合并-浅色主题.html",
+      "png": "06L-single-merge-light.png",
+      "htmlSha256": "fec097d7db6bfee1130d50eb9e75cb4389e2e610f5f6a0ee84e69757a6c1034a",
+      "pngSha256": "aaa01d081e6e46b65102e701e78b41e296dc403dc85a25bef51fc9e574538008"
+    },
+    {
+      "html": "06a-单项目合并-离线阻断.html",
+      "png": "06a-single-merge-offline.png",
+      "htmlSha256": "8c30d6a12235b90aa9f4cc6e3a4797a26142ab6d8c5c26403ce54372e221fac1",
+      "pngSha256": "d9aff58e236d795347c60aa39ad5dcc4f1da68c946f990595bf4ddc682ae8781"
+    },
+    {
+      "html": "06b-单项目合并-未知结果只读核验.html",
+      "png": "06b-single-merge-unknown.png",
+      "htmlSha256": "fcb46fb47605a1397abea468be62e08801d16df7e15b82c698fc5424f297f369",
+      "pngSha256": "6ddd603fe7226f886db085ad6fc8e644657e90aae0f0d10ff5e9a79b48cc05ca"
+    },
+    {
+      "html": "07-快捷合并.html",
+      "png": "07-quick-merge.png",
+      "htmlSha256": "d648f69d56ca941c2cee75b9d56402e27185fd8627b5f21df71d5748850eef89",
+      "pngSha256": "93e3cc803dcb1ee5d48b97ba9815ac9fc3552068726fd9f58bb4290ed6c49929"
+    },
+    {
+      "html": "07a-快捷合并-门禁不可用.html",
+      "png": "07a-quick-merge-gate-unavailable.png",
+      "htmlSha256": "661766497e6c62e36ad0bde96389bed1d31414f3296956b5ba771b1a936707d7",
+      "pngSha256": "fea1143ec8e5c1e03c694ac217da0627abc6d24b04b9631ab860821206ceab99"
+    },
+    {
+      "html": "08-批量合并.html",
+      "png": "08-batch-merge.png",
+      "htmlSha256": "a8ebfc36573465d1b456811283c117b8b629198006db062fb1741976c7b5c458",
+      "pngSha256": "07300410e2b98b701d88a7131db4b9aa628b545d6ec3d8368798e3f61a1532fc"
+    },
+    {
+      "html": "08a-批量合并-推送部分成功.html",
+      "png": "08a-batch-merge-partial-push.png",
+      "htmlSha256": "6853a81bf633fb9559fb93501a1c0615754026ef1573b642ef5ea98d58d62cc4",
+      "pngSha256": "eb6b9a86ad92f020c23c63c8697eb0738690d1b7b4ba72498c98c6dc0d867cd8"
+    },
+    {
+      "html": "09-批量删除.html",
+      "png": "09-batch-delete.png",
+      "htmlSha256": "92b425be25ebadd9b646d06362a35774d115e12ad3d9854ac46d2a0a2f4ee8c7",
+      "pngSha256": "39e3e6c2615587bd69ec3a9ac25f8ccf073cefa55b2442a9ec5739d378842003"
+    },
+    {
+      "html": "09a-批量删除-结果未知.html",
+      "png": "09a-batch-delete-unknown.png",
+      "htmlSha256": "0f43ffc2e3957cab3149502ccf2225e3bf2a3a0bb94ce9fc5d113d7417a52190",
+      "pngSha256": "77829b3a791474d55a4c80b901375e9173a62d00d0ee8d107500a26c36db74c8"
+    },
+    {
+      "html": "10-操作历史与进度结果.html",
+      "png": "10-history-progress.png",
+      "htmlSha256": "46f2b08bb696840afdcd3033aa038ff823570cd15809d05e68c32838d2245cbb",
+      "pngSha256": "c8e9045bda55cf8d57b5cb004fc2592621d95e0fb857febecef2ae18747917b5"
+    },
+    {
+      "html": "10a-操作历史-空态.html",
+      "png": "10a-history-empty.png",
+      "htmlSha256": "54a7633e7e1c8cb8161a730d76597331e95aa6066942dfe1512b3c309f694420",
+      "pngSha256": "944eea3c12e5b9a78ef944580a9e06e251f4d07fa0d647723e06a60c261c9be8"
+    },
+    {
+      "html": "11-设置.html",
+      "png": "11-settings.png",
+      "htmlSha256": "e6b44737dd1f7f36e10293d8622618da899aa828cc8169b4bbe49109e99a748d",
+      "pngSha256": "43fdfbae655e7b8041d8dab47c66e5e31e005796152bdcbf26aeae5bbb666d6f"
+    },
+    {
+      "html": "11a-设置-扫描与Worktree.html",
+      "png": "11a-settings-scan-worktree.png",
+      "htmlSha256": "151b042ad44c8d4b09342af67133ac3ed34ad8d9503974d16176d22f288fc4e8",
+      "pngSha256": "21f53053e56352688628ea17a1c438dc2114a02809a999759701ee3b48d51e4f"
+    },
+    {
+      "html": "12-状态-重启恢复.html",
+      "png": "12-state-recovery.png",
+      "htmlSha256": "09c3bf6634509248d9606a837c0cbbc54686e9f5ab95001fc5fc13e1170267d9",
+      "pngSha256": "bb05561127078de0d9e5e8f0f7ead15e21a1671cdd012739c41896f68e091454"
+    },
+    {
+      "html": "12a-状态-恢复只读.html",
+      "png": "12a-state-recovery-readonly.png",
+      "htmlSha256": "23715ed5120a739980a478c7503459812b0bbe0d0ebd1d0c3a06f19f981d2d22",
+      "pngSha256": "8fdd28a8a8b6699e779d785b7650b3180ff21cbf476e1d2924570e50448b52dd"
+    },
+    {
+      "html": "13-状态-路径不可用.html",
+      "png": "13-state-path-invalid.png",
+      "htmlSha256": "3ae19583311803e92be4264b1f35e736f065c1f7900a095bdb3db8056557cb24",
+      "pngSha256": "0df5c69e5020e2a34a88c200355f7cc11509c7c0c1e82240968042f2b587aff7"
+    },
+    {
+      "html": "14-状态-重新定位弹窗.html",
+      "png": "14-state-relocate.png",
+      "htmlSha256": "d575df17dcd49487202f1735893568f2010de24bff3a1e13d0037747e2a6dcd5",
+      "pngSha256": "6b247331b1bffe0679e587f31d98764d028416badc20653460ce1610a881348e"
+    },
+    {
+      "html": "15-状态-数据库初始化.html",
+      "png": "15-state-db-init.png",
+      "htmlSha256": "45068988493f5f29e51e733c628a6f75e82f68c7e90d9b01286eab7af1af7901",
+      "pngSha256": "3a17a1c5e99500499d3dd2ccd4b256e3e5191b7beb0a694b4b3a161a304016cf"
+    },
+    {
+      "html": "16-状态-数据库异常.html",
+      "png": "16-state-db-error.png",
+      "htmlSha256": "5f3411c6da199fc87f2b8c1500907cbb40ec2910afdcd9838daa932543cfc488",
+      "pngSha256": "1fa8d731f0186df79b3c2de1c5751d90e2fcd30e4d93340a7ca24f58995d8301"
+    },
+    {
+      "html": "17-状态-Git未安装.html",
+      "png": "17-state-git-missing.png",
+      "htmlSha256": "7166bb0b1a3ffa0b9a5b89ea3ad09018aa06386f7e6b62098b4c6de7f4a45f38",
+      "pngSha256": "a26d5f23c358276ff7382feb88d3dcff8eb14e3f88e1c3a35c7c32db6a5f7778"
+    },
+    {
+      "html": "17a-状态-Git不可用-项目恢复.html",
+      "png": "17a-state-git-unavailable-recovery.png",
+      "htmlSha256": "2e3026ff1dc9757b5a745d21aabf182cb3e7c9000ebc274642e47dfc66b8b419",
+      "pngSha256": "2af4d039bec22bce594948c9aaab2489bc0c485d3d2155a899da7e7b272ce43b"
+    },
+    {
+      "html": "18-状态-合并冲突提示.html",
+      "png": "18-state-merge-conflict.png",
+      "htmlSha256": "275e60b17417a1fed7af81ef65fec2b13327b7326a318ed35a59d1aefd896fc2",
+      "pngSha256": "8f0134c7d1d180da18033cd4cebd6b6330c250ae1ce6a9f237edbd03e9047ebb"
+    },
+    {
+      "html": "19-状态-批量部分成功.html",
+      "png": "19-state-partial-batch.png",
+      "htmlSha256": "6d54f01c888255877b156f88907e0236c07fdf81ca39634f46ea0af4da165d0d",
+      "pngSha256": "50c87d853009acc6bc59b7a8b490f7bac2e61e21605e95b7e4a1d8afa691b277"
+    }
+  ]
+}

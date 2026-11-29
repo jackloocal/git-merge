@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GitFlow Manager · 05 分支管理</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg-app:#141619;--bg-layer:#1d2025;--bg-card:#23262c;--bg-hover:#2a2e35;--bg-active:#31363e;
+  --stroke:#33383f;--stroke-sub:#2a2e34;--t1:#e9ecf1;--t2:#a6adb8;--t3:#96a0ad;
+  --acc:#4c8dff;--acc-h:#6ba1ff;--acc-p:#3d7be8;--acc-solid:#2e6fe0;--acc-solid-h:#3d80f0;--acc-solid-p:#2659b8;--ok:#3fb950;--warn:#d9a21b;--err:#ff8a7a;--err-solid:#d63c2e;--info:#58a6ff;--pur:#b98bf9;
+  --r-s:4px;--r-m:6px;--r-l:10px;
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",monospace;
+}
+html,body{height:100%}
+body{font-family:var(--font);font-size:13px;line-height:1.5;color:var(--t1);background:var(--bg-app);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+svg{flex:none}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.win{height:100vh;display:flex;flex-direction:column;min-width:1120px}
+.titlebar{height:40px;flex:none;display:flex;align-items:center;background:var(--bg-layer);border-bottom:1px solid var(--stroke-sub);padding-left:24px;padding-right:24px;gap:10px}
+.titlebar .app{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+.titlebar .app .ic{color:var(--acc)}
+.tspace{flex:1;height:100%}
+.tbtn{width:46px;height:40px;display:grid;place-items:center;color:var(--t2);border:0;background:transparent;cursor:pointer}
+.tbtn:hover{background:var(--bg-hover);color:var(--t1)}
+.tbtn.close:hover{background:#c42b1c;color:#fff}
+.shell{flex:1;display:flex;min-height:0}
+.nav{width:216px;flex:none;background:var(--bg-layer);border-right:1px solid var(--stroke-sub);padding:12px 16px 12px 24px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.navsec{font-size:12px;color:var(--t3);padding:12px 10px 6px;letter-spacing:.05em}
+.navitem{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:6px;color:var(--t2);cursor:pointer;border:0;background:transparent;text-align:left;width:100%;position:relative}
+.navitem:hover{background:var(--bg-hover);color:var(--t1)}
+.navitem.on{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--t1)}
+.navitem.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--acc)}
+.navfoot{margin-top:auto;padding:10px;border-top:1px solid var(--stroke-sub);color:var(--t3);font-size:12px}
+.content{flex:1;min-width:0;overflow:auto;padding:20px 32px 20px 24px;display:flex;flex-direction:column;gap:14px}
+.pagehead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.pagehead .acts{flex-wrap:wrap}
+.table{min-width:920px}
+.banner{flex-wrap:wrap}
+@media (max-width:1280px){.content{padding:16px 24px}}
+@media (max-width:1120px){.search .input{width:190px}}
+.pagehead h1{font-size:20px;font-weight:600}
+.pagehead .sub{color:var(--t3);font-size:12px;margin-top:2px}
+.pagehead .acts{margin-left:auto;display:flex;gap:8px}
+.statusbar{height:28px;flex:none;display:flex;align-items:center;gap:16px;padding:0 14px;border-top:1px solid var(--stroke-sub);background:var(--bg-layer);color:var(--t3);font-size:12px}
+.statusbar .ok{color:var(--ok)}
+.card{background:var(--bg-card);border:1px solid var(--stroke-sub);border-radius:8px;padding:16px}
+.card h3{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--stroke);background:var(--bg-hover);color:var(--t1);cursor:pointer;font-size:13px}
+.btn:hover{background:var(--bg-active);border-color:#3d434b}
+.btn.pri{background:var(--acc-solid);border-color:var(--acc-solid);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--acc-solid-h)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--t2)}
+.btn.ghost:hover{background:var(--bg-hover);color:var(--t1)}
+.btn.danger{background:var(--err-solid);border-color:var(--err-solid);color:#fff;font-weight:600}
+.btn.danger:hover{filter:brightness(1.12)}
+.btn.danger-ghost{background:transparent;border-color:transparent;color:var(--err)}
+.btn.danger-ghost:hover{background:color-mix(in srgb,var(--err) 12%,transparent)}
+.btn.sm{height:26px;padding:0 10px;font-size:12px;gap:5px}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn .ic{width:14px;height:14px}
+.input,.select{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none;min-width:0}
+.input:focus,.select:focus{border-color:var(--acc)}
+.search{position:relative;display:inline-flex;align-items:center}
+.search .ic{position:absolute;left:10px;color:var(--t3);pointer-events:none}
+.search .input{padding-left:32px;width:240px}
+.cbx{width:15px;height:15px;accent-color:var(--acc);cursor:pointer}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.b-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:#5adc7c}
+.b-info{background:color-mix(in srgb,var(--info) 14%,transparent);color:#82bcff}
+.b-warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:#f5cb6b}
+.b-err{background:color-mix(in srgb,var(--err) 14%,transparent);color:#ffa198}
+.b-mut{background:var(--bg-active);color:#c6cdd6}
+.b-pur{background:color-mix(in srgb,var(--pur) 16%,transparent);color:#c9a8ff}
+.table{width:100%;border-collapse:collapse;font-size:13px}
+.table th{text-align:left;font-weight:500;color:var(--t3);font-size:12px;padding:8px 12px;border-bottom:1px solid var(--stroke);white-space:nowrap;position:sticky;top:0;background:var(--bg-card);z-index:1}
+.table td{padding:9px 12px;border-bottom:1px solid var(--stroke-sub);white-space:nowrap;vertical-align:middle}
+.table tbody tr:hover{background:var(--bg-hover)}
+.table tbody tr:last-child td{border-bottom:0}
+.tablewrap{border:1px solid var(--stroke-sub);border-radius:8px;overflow:auto;background:var(--bg-card);flex-shrink:0}
+.mono{font-family:var(--mono);font-size:12px}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+.dim{color:var(--t3)}.muted{color:var(--t2)}.small{font-size:12px}
+.mt8{margin-top:8px}.mt12{margin-top:12px}
+.banner{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:6px;font-size:14px;border:1px solid}
+.banner.info{background:color-mix(in srgb,var(--info) 10%,transparent);border-color:color-mix(in srgb,var(--info) 35%,transparent);color:#8fc2ff}
+.banner.err{background:color-mix(in srgb,var(--err) 10%,transparent);border-color:color-mix(in srgb,var(--err) 35%,transparent);color:#f2938a}
+.banner .ic{color:inherit}
+::placeholder{color:var(--t2)}::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--bg-active);border-radius:5px;border:2px solid var(--bg-app)}
+::-webkit-scrollbar-thumb:hover{background:var(--stroke)}
+.protect{color:var(--warn)}
+</style>
+<style id="gfm-ui-patch">
+
+/* ===== gfm-ui-patch · 评审修订（离线自包含，无外部资源） ===== */
+html{color-scheme:dark}
+select,option{background-color:var(--bg-app);color:var(--t1)}
+select option{background-color:var(--bg-layer);color:var(--t1)}
+:root{--focus-ring:0 0 0 2px var(--bg-app),0 0 0 4px var(--acc)}
+.btn:focus-visible,.tbtn:focus-visible,.navitem:focus-visible,.tab:focus-visible,.chip:focus-visible,.star:focus-visible,.cbx:focus-visible,.input:focus-visible,.select:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn:focus-visible{box-shadow:var(--focus-ring)}
+.navitem:focus-visible,.tbtn:focus-visible{outline-offset:-2px}
+.btn{min-height:32px}
+.btn.sm{min-height:26px}
+.tablewrap{overscroll-behavior:contain}
+.table td .mono,.pathcell,.probe .path{overflow-wrap:anywhere}
+.demo-corner{position:fixed;right:12px;bottom:32px;z-index:40;pointer-events:none;font-size:12px;color:var(--t3);background:color-mix(in srgb,var(--bg-card) 90%,transparent);border:1px solid var(--stroke-sub);border-radius:4px;padding:2px 8px}
+.demo-tag{font-size:12px;color:var(--t3);white-space:nowrap}
+.gfm-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.62);display:grid;place-items:center;padding:24px;z-index:80}
+.gfm-backdrop[hidden]{display:none}
+.gfm-dialog{width:min(600px,100%);max-height:calc(100vh - 48px);overflow:auto;background:var(--bg-layer);border:1px solid var(--stroke);border-radius:12px;box-shadow:0 18px 56px rgba(0,0,0,.6);display:flex;flex-direction:column}
+.gfm-dialog>header{display:flex;align-items:center;gap:10px;padding:16px 20px;font-size:15px;font-weight:600;border-bottom:1px solid var(--stroke-sub);flex:none}
+.gfm-dialog>header .ic{color:var(--acc)}
+.gfm-dialog>header .ic.warn{color:var(--warn)}
+.gfm-dialog>header .ic.err{color:var(--err)}
+.gfm-dialog .gfm-body{padding:16px 20px;display:flex;flex-direction:column;gap:12px;color:var(--t2);font-size:13px;overflow:auto}
+.gfm-dialog .gfm-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--stroke-sub);background:var(--bg-card);flex-wrap:wrap;flex:none}
+.gfm-dialog h4{font-size:12px;color:var(--t1);letter-spacing:.02em}
+.gfm-kv{display:grid;grid-template-columns:132px minmax(0,1fr);gap:6px 12px;font-size:12px}
+.gfm-kv .k{color:var(--t3)}
+.gfm-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--t2)}
+.gfm-callout{border:1px solid color-mix(in srgb,var(--info) 35%,transparent);background:color-mix(in srgb,var(--info) 8%,transparent);border-radius:6px;padding:8px 12px;font-size:12px;color:#9cc8ff}
+.gfm-callout.warn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent);color:#f0cd7c}
+.gfm-callout.err{border-color:color-mix(in srgb,var(--err) 40%,transparent);background:color-mix(in srgb,var(--err) 8%,transparent);color:#ffb3a8}
+.gfm-toast{position:fixed;right:20px;top:52px;z-index:95;max-width:420px;background:var(--bg-layer);border:1px solid var(--stroke);border-left:3px solid var(--acc);border-radius:6px;padding:10px 14px;font-size:12.5px;color:var(--t1);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.gfm-toast[hidden]{display:none}
+.gfm-typed{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none;font-family:var(--mono);font-size:12px;width:100%}
+.gfm-typed:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 25%,transparent)}
+.btn[disabled],.btn:disabled{opacity:.4;cursor:not-allowed}
+.actionbar{position:sticky;bottom:-1px;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--stroke-sub);border-radius:8px;background:color-mix(in srgb,var(--bg-layer) 95%,transparent);box-shadow:0 -8px 24px rgba(0,0,0,.22)}
+.selbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.selbar .num{font-family:var(--mono);color:var(--t1)}
+.row-selected{background:color-mix(in srgb,var(--acc) 7%,transparent)!important}
+@media (max-width:1400px){.content{padding:16px 24px}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true"><defs>
+<symbol id="i-logo" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="i-branch" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-merge" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 15a6 6 0 0 0-6-6H6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-sq" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+</defs></svg>
+
+<div class="win">
+  <header class="titlebar">
+    <div class="app"><svg class="ic"><use href="#i-logo"/></svg>GitFlow Manager</div>
+    <div class="tspace"></div>
+    <button class="tbtn" aria-label="最小化"><svg class="ic" style="width:12px;height:12px"><use href="#i-minus"/></svg></button>
+    <button class="tbtn" aria-label="最大化"><svg class="ic" style="width:12px;height:12px"><use href="#i-sq"/></svg></button>
+    <button class="tbtn close" aria-label="关闭"><svg class="ic" style="width:12px;height:12px"><use href="#i-x"/></svg></button>
+  </header>
+
+  <div class="shell">
+    <nav class="nav">
+      <div class="navsec">工作区</div>
+      <button class="navitem"><svg class="ic"><use href="#i-folder"/></svg>项目管理</button>
+      <button class="navitem on"><svg class="ic"><use href="#i-branch"/></svg>分支管理</button>
+      <div class="navsec">批量操作</div>
+      <button class="navitem"><svg class="ic"><use href="#i-merge"/></svg>批量合并</button>
+      <button class="navitem"><svg class="ic"><use href="#i-trash"/></svg>批量删除</button>
+      <div class="navsec">记录</div>
+      <button class="navitem"><svg class="ic"><use href="#i-history"/></svg>操作历史</button>
+      <button class="navitem"><svg class="ic"><use href="#i-gear"/></svg>设置</button>
+      <div class="navfoot">v1.0.0</div>
+    </nav>
+
+    <main class="content">
+      <div class="pagehead">
+        <div class="grow">
+          <h1>分支管理</h1>
+          <div class="sub">order-service · 本地 12 个分支 · 远程 origin 23 个分支 · Fetch 于 10:24</div>
+        </div>
+        <div class="acts">
+          <label class="search"><svg class="ic"><use href="#i-search"/></svg><input class="input" placeholder="搜索分支…"></label>
+          <select class="select" style="width:190px"><option>order-service</option><option>payment-gateway</option><option>user-center</option></select>
+          <button class="btn"><svg class="ic"><use href="#i-refresh"/></svg>刷新</button>
+        </div>
+      </div>
+
+      <div class="banner info">
+        <svg class="ic"><use href="#i-refresh"/></svg>
+        <span class="grow">分支数据来自最近一次 Fetch（今天 10:24）。远程分支列表反映的是本地远程跟踪引用，如需最新远端状态请先执行 Fetch。</span>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden">
+        <div class="row" style="padding:14px 16px;border-bottom:1px solid var(--stroke-sub)">
+          <h3 class="grow">本地分支 <span class="dim small" style="font-weight:400">12 个 · 3 个未合并</span></h3>
+          <button class="btn danger sm" data-open="dlg-branch-delete" aria-haspopup="dialog"><svg class="ic"><use href="#i-trash"/></svg>删除所选（<span data-count-selected>2</span>）</button>
+          <button class="btn sm">仅显示已合并</button>
+        </div>
+        <div class="row small" style="padding:8px 16px 0"><button class="btn sm" data-select-invert>反选</button><span class="dim">已选 <b class="num" data-count-selected>2</b> · 可删除 2（当前分支 master 已禁用）</span></div>
+        <div class="tablewrap" style="border:0;border-radius:0;max-height:320px" data-sel-scope>
+          <table class="table">
+            <thead><tr><th style="width:44px"><button class="btn sm ghost" data-select-all aria-label="全选或取消全选"><svg class="ic" aria-hidden="true" style="width:13px;height:13px"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M8 12.5l3 3 5.5-6"/></svg></button></th><th>分支</th><th>最新提交</th><th>提交时间</th><th>上游</th><th>Ahead / Behind</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+            <tbody>
+              <tr><td><input type="checkbox" class="cbx" disabled aria-label="当前分支不可选择"></td><td><span class="row"><span class="mono">develop</span><span class="badge b-info">当前</span></span></td><td><span class="mono">f3a9c21</span> <span class="dim">修复订单金额精度</span></td><td class="dim">3 小时前</td><td class="mono">origin/develop</td><td class="mono" style="color:var(--warn)">+2 / -0</td><td><span class="badge b-warn">未合并到 master</span></td><td style="text-align:right"><button class="btn sm danger-ghost" disabled title="当前分支不可删除">删除</button></td></tr>
+              <tr><td><input type="checkbox" class="cbx" disabled aria-label="当前检出分支不可选择"></td><td><span class="row"><span class="mono">master</span><span class="protect" title="远端保护分支"><svg class="ic" style="width:13px;height:13px"><use href="#i-shield"/></svg></span></span></td><td><span class="mono">9d2f118</span> <span class="dim">Merge develop for 2.4.0</span></td><td class="dim">昨天</td><td class="mono">origin/master</td><td class="mono" style="color:var(--ok)">+0 / -0</td><td><span class="badge b-ok">已同步</span></td><td style="text-align:right"><button class="btn sm danger-ghost" disabled title="当前检出分支不可删除">删除</button></td></tr>
+              <tr><td><input type="checkbox" class="cbx" data-row-check checked aria-label="选择 feature/old-checkout"></td><td class="mono">feature/old-checkout</td><td><span class="mono">41b0e77</span> <span class="dim">旧版结算页（已废弃）</span></td><td class="dim">3 周前</td><td class="dim">无上游</td><td class="dim">—</td><td><span class="badge b-ok">已合并</span></td><td style="text-align:right"><button class="btn sm danger-ghost">删除</button></td></tr>
+              <tr><td><input type="checkbox" class="cbx" data-row-check aria-label="选择 feature/refactor-order"></td><td class="mono">feature/refactor-order</td><td><span class="mono">7c1d932</span> <span class="dim">订单状态机重构 WIP</span></td><td class="dim">2 天前</td><td class="mono">origin/feature/refactor-order</td><td class="mono" style="color:var(--ok)">+0 / -0</td><td><span class="badge b-warn">未合并 · 领先 5</span></td><td style="text-align:right"><button class="btn sm danger-ghost">删除</button></td></tr>
+              <tr><td><input type="checkbox" class="cbx" data-row-check checked aria-label="选择 hotfix/refund-status"></td><td class="mono">hotfix/refund-status</td><td><span class="mono">d918a5b</span> <span class="dim">退款状态回滚修复</span></td><td class="dim">昨天</td><td class="mono">origin/hotfix/refund-status</td><td class="mono" style="color:var(--ok)">+0 / -0</td><td><span class="badge b-ok">已合并</span></td><td style="text-align:right"><button class="btn sm danger-ghost">删除</button></td></tr>
+              <tr><td><input type="checkbox" class="cbx" data-row-check aria-label="选择 release/2.4"></td><td class="mono">release/2.4</td><td><span class="mono">0aa8f41</span> <span class="dim">发布候选 2.4.0-rc3</span></td><td class="dim">4 天前</td><td class="mono">origin/release/2.4</td><td class="mono" style="color:var(--warn)">+1 / -0</td><td><span class="badge b-warn">未合并 · 领先 1</span></td><td style="text-align:right"><button class="btn sm danger-ghost">删除</button></td></tr>
+              <tr><td><input type="checkbox" class="cbx" data-row-check aria-label="选择 experiment/cache-v2"></td><td><span class="row"><span class="mono">experiment/cache-v2</span><span class="badge b-err">上游已删除</span></span></td><td><span class="mono">33e7c9a</span> <span class="dim">缓存层实验第二版</span></td><td class="dim">6 天前</td><td class="dim">origin/experiment/cache-v2（gone）</td><td class="dim">—</td><td><span class="badge b-ok">已合并</span></td><td style="text-align:right"><button class="btn sm danger-ghost">删除</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="row small" style="padding:10px 16px;border-top:1px solid var(--stroke-sub)">
+          <span class="dim">强制删除未合并分支属于高级操作：需在设置开启，并输入分支名进行二次确认。</span>
+        </div>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden">
+        <div class="row" style="padding:14px 16px;border-bottom:1px solid var(--stroke-sub)">
+          <h3 class="grow">远程分支 <span class="dim small" style="font-weight:400">origin · 23 个</span></h3>
+          <span class="dim small">删除远程分支将影响所有协作者：必须二次确认（不可关闭）并逐字输入分支名</span>
+        </div>
+        <div class="tablewrap" style="border:0;border-radius:0">
+          <table class="table">
+            <thead><tr><th>分支</th><th>最新提交</th><th>提交时间</th><th>本地跟踪</th><th style="text-align:right">操作</th></tr></thead>
+            <tbody>
+              <tr><td><span class="row"><span class="mono">origin/develop</span></span></td><td><span class="mono">f3a9c21</span> <span class="dim">修复订单金额精度</span></td><td class="dim">3 小时前</td><td class="mono">develop</td><td style="text-align:right"><button class="btn sm danger-ghost" data-branch-delete="develop" data-remote="origin">删除远程分支…</button></td></tr>
+              <tr><td><span class="row"><span class="mono">origin/master</span><span class="protect" title="远端保护分支"><svg class="ic" style="width:13px;height:13px"><use href="#i-shield"/></svg></span></span></td><td><span class="mono">9d2f118</span> <span class="dim">Merge develop for 2.4.0</span></td><td class="dim">昨天</td><td class="mono">master</td><td style="text-align:right"><button class="btn sm danger-ghost" data-branch-delete="master" data-remote="origin">删除远程分支…</button></td></tr>
+              <tr><td class="mono">origin/release/2.3</td><td><span class="mono">5b12c60</span> <span class="dim">2.3.4 发布</span></td><td class="dim">2 个月前</td><td class="dim">无本地跟踪</td><td style="text-align:right"><button class="btn sm danger-ghost" data-branch-delete="release/2.3" data-remote="origin">删除远程分支…</button></td></tr>
+              <tr><td class="mono">origin/feature/export-excel</td><td><span class="mono">e2b77c0</span> <span class="dim">批量导出订单 Excel</span></td><td class="dim">昨天</td><td class="mono">feature/export-excel</td><td style="text-align:right"><button class="btn sm danger-ghost" data-branch-delete="feature/export-excel" data-remote="origin">删除远程分支…</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="banner err" style="margin:12px 16px;border-radius:6px">
+          <svg class="ic"><use href="#i-trash"/></svg>
+          <span>删除远程分支使用标准 <b>git push origin --delete &lt;branch&gt;</b>，成功后自动执行 <b>fetch --prune</b> 清理本地远程跟踪引用。删除远程分支 ≠ 删除本地跟踪引用。<b>远程删除确认不可关闭；结果未知不自动重试。</b></span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  
+<div class="gfm-backdrop" id="dlg-branch-delete" data-gfm-dialog hidden>
+  <div class="gfm-dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-branch-del-title">
+    <header><svg class="ic err"><use href="#i-trash"/></svg><span id="dlg-branch-del-title">确认删除分支（模拟）</span></header>
+    <div class="gfm-body">
+      <div class="gfm-kv">
+        <span class="k">远程/分支</span><span class="mono"><span data-remote-name>origin</span>/<span data-branch-name>feature/old-checkout</span></span>
+        <span class="k">影响</span><span>立即影响所有协作者；本地记录不自动删除</span>
+        <span class="k">远端门禁</span><span>旧值核验通过才允许 non-force 删除</span>
+      </div>
+      <div class="gfm-callout err">此确认<b>不可关闭</b>。若删除结果未知（网络中断/确认丢失），不会自动重试，需只读核验后由你决定。</div>
+      <div>
+        <div class="small dim" style="margin-bottom:6px">逐字输入分支名 <b class="mono" style="color:var(--t1)" data-branch-name>feature/old-checkout</b> 以确认</div>
+        <input class="gfm-typed" data-typed-confirm="feature/old-checkout" data-confirm-button="branch-del-btn" aria-label="输入分支名确认删除" placeholder="输入分支名…">
+      </div>
+    </div>
+    <div class="gfm-foot">
+      <button class="btn ghost" data-close>取消</button>
+      <button class="btn danger" id="branch-del-btn" disabled data-sim="已模拟删除确认：未执行 Git（示例数据）" data-close>确认删除</button>
+    </div>
+  </div>
+</div>
+
+  <footer class="statusbar">
+    <span class="demo-tag">示例数据 · 分支管理 · 不执行真实 Git</span>
+    <span class="ok">Git 2.45.1.windows.1</span>
+    <span>数据库正常</span>
+    <span style="margin-left:auto">GitFlow Manager v1.0.0</span>
+  </footer>
+</div>
+
+<script id="gfm-sim">
+/* 设计稿内联交互模拟：仅演示可达性，不调用 Git、不访问网络、不写文件。 */
+(() => {
+  var dialogs = Array.prototype.slice.call(document.querySelectorAll('[data-gfm-dialog]'));
+  var lastFocus = null;
+  function scopeOf(el){
+    return el.closest('[data-sel-scope]') || document;
+  }
+  function visibleDialog(){ return dialogs.filter(function(d){ return !d.hidden; })[0] || null; }
+  function openDialog(id){
+    var d = id ? document.getElementById(id) : null; if(!d || !d.hasAttribute('data-gfm-dialog')) return;
+    lastFocus = document.activeElement;
+    d.hidden = false;
+    var f = d.querySelector('[data-autofocus]') || d.querySelector('input:not([type="hidden"]),button:not([disabled]),select,textarea,a[href]');
+    if(f) f.focus();
+  }
+  function closeDialog(d){
+    if(!d) return; d.hidden = true;
+    if(lastFocus && document.contains(lastFocus)) lastFocus.focus();
+  }
+  function toast(msg){
+    var t = document.getElementById('gfm-toast');
+    if(!t){ t = document.createElement('div'); t.id='gfm-toast'; t.className='gfm-toast'; t.setAttribute('role','status'); t.setAttribute('aria-live','polite'); document.body.appendChild(t); }
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function(){ t.hidden = true; }, 4200);
+  }
+  function refreshSelection(){
+    Array.prototype.forEach.call(document.querySelectorAll('[data-count-selected]'), function(el){
+      var scope = scopeOf(el);
+      el.textContent = String(scope.querySelectorAll('[data-row-check]:checked').length);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-select-all]'), function(b){
+      var boxes = Array.prototype.slice.call(scopeOf(b).querySelectorAll('[data-row-check]:not([disabled])'));
+      var all = boxes.length > 0 && boxes.every(function(x){ return x.checked; });
+      b.setAttribute('aria-pressed', all ? 'true' : 'false');
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-row-check]'), function(cb){
+      var tr = cb.closest('tr'); if(tr) tr.classList.toggle('row-selected', cb.checked);
+    });
+  }
+  function refreshTyped(){
+    Array.prototype.forEach.call(document.querySelectorAll('[data-typed-confirm]'), function(inp){
+      var need = inp.getAttribute('data-typed-confirm');
+      var btn = document.getElementById(inp.getAttribute('data-confirm-button'));
+      if(!btn){ var d = inp.closest('[data-gfm-dialog]'); if(d) btn = d.querySelector('[data-confirm-button],#branch-del-btn'); }
+      if(btn) btn.disabled = inp.value.trim() !== need;
+    });
+  }
+  document.addEventListener('change', function(e){
+    if(e.target.matches('[data-row-check]')) refreshSelection();
+  });
+  document.addEventListener('input', function(e){
+    if(e.target.matches('[data-typed-confirm]')) refreshTyped();
+  });
+  document.addEventListener('click', function(e){
+    var o = e.target.closest('[data-open]');
+    if(o){ e.preventDefault(); openDialog(o.getAttribute('data-open')); return; }
+    var b = e.target.closest('[data-branch-delete]');
+    if(b){
+      e.preventDefault();
+      var name = b.getAttribute('data-branch-delete');
+      var remote = b.getAttribute('data-remote') || 'origin';
+      var dlg = document.getElementById('dlg-branch-delete');
+      if(dlg){
+        Array.prototype.forEach.call(dlg.querySelectorAll('[data-branch-name]'), function(n){ n.textContent = name; });
+        Array.prototype.forEach.call(dlg.querySelectorAll('[data-remote-name]'), function(r){ r.textContent = remote; });
+        var inp = dlg.querySelector('[data-typed-confirm]');
+        if(inp){ inp.setAttribute('data-typed-confirm', name); inp.value=''; }
+        var btn = dlg.querySelector('[data-confirm-button],#branch-del-btn'); if(btn) btn.disabled = true;
+        openDialog('dlg-branch-delete');
+        if(inp) inp.focus();
+      }
+      return;
+    }
+    var all = e.target.closest('[data-select-all]');
+    if(all){
+      e.preventDefault();
+      var boxes = Array.prototype.slice.call(scopeOf(all).querySelectorAll('[data-row-check]:not([disabled])'));
+      var target = !(boxes.length > 0 && boxes.every(function(x){ return x.checked; }));
+      boxes.forEach(function(x){ x.checked = target; });
+      refreshSelection();
+      return;
+    }
+    var inv = e.target.closest('[data-select-invert]');
+    if(inv){
+      e.preventDefault();
+      Array.prototype.slice.call(scopeOf(inv).querySelectorAll('[data-row-check]:not([disabled])')).forEach(function(x){ x.checked = !x.checked; });
+      refreshSelection();
+      return;
+    }
+    var s = e.target.closest('[data-sim]');
+    if(s && !s.disabled){ e.preventDefault(); toast(s.getAttribute('data-sim') || '已模拟操作（示例数据，不执行 Git）'); }
+    var c = e.target.closest('[data-close]');
+    if(c){ e.preventDefault(); closeDialog(c.closest('[data-gfm-dialog]')); return; }
+  });
+  document.addEventListener('keydown', function(e){
+    var d = visibleDialog();
+    if(!d) return;
+    if(e.key === 'Escape'){ e.preventDefault(); closeDialog(d); return; }
+    if(e.key === 'Tab'){
+      var f = Array.prototype.slice.call(d.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function(el){ return el.offsetParent !== null; });
+      if(!f.length) return;
+      var first = f[0], last = f[f.length-1];
+      if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+      else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+    }
+  });
+  window.gfmToast = toast;
+  refreshSelection(); refreshTyped();
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GitFlow Manager · 03 项目管理</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg-app:#141619;--bg-layer:#1d2025;--bg-card:#23262c;--bg-hover:#2a2e35;--bg-active:#31363e;
+  --stroke:#33383f;--stroke-sub:#2a2e34;--t1:#e9ecf1;--t2:#a6adb8;--t3:#96a0ad;
+  --acc:#4c8dff;--acc-h:#6ba1ff;--acc-p:#3d7be8;--acc-solid:#2e6fe0;--acc-solid-h:#3d80f0;--acc-solid-p:#2659b8;--ok:#3fb950;--warn:#d9a21b;--err:#ff8a7a;--err-solid:#d63c2e;--info:#58a6ff;--pur:#b98bf9;
+  --r-s:4px;--r-m:6px;--r-l:10px;
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",monospace;
+}
+html,body{height:100%}
+body{font-family:var(--font);font-size:13px;line-height:1.5;color:var(--t1);background:var(--bg-app);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+svg{flex:none}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ic.fill{fill:currentColor;stroke:none}
+.win{height:100vh;display:flex;flex-direction:column;min-width:1120px}
+.titlebar{height:40px;flex:none;display:flex;align-items:center;background:var(--bg-layer);border-bottom:1px solid var(--stroke-sub);padding-left:24px;padding-right:24px;gap:10px}
+.titlebar .app{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+.titlebar .app .ic{color:var(--acc)}
+.tspace{flex:1;height:100%}
+.tbtn{width:46px;height:40px;display:grid;place-items:center;color:var(--t2);border:0;background:transparent;cursor:pointer}
+.tbtn:hover{background:var(--bg-hover);color:var(--t1)}
+.tbtn.close:hover{background:#c42b1c;color:#fff}
+.shell{flex:1;display:flex;min-height:0}
+.nav{width:216px;flex:none;background:var(--bg-layer);border-right:1px solid var(--stroke-sub);padding:12px 16px 12px 24px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.navsec{font-size:12px;color:var(--t3);padding:12px 10px 6px;letter-spacing:.05em}
+.navitem{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:6px;color:var(--t2);cursor:pointer;border:0;background:transparent;text-align:left;width:100%;position:relative}
+.navitem:hover{background:var(--bg-hover);color:var(--t1)}
+.navitem.on{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--t1)}
+.navitem.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--acc)}
+.navfoot{margin-top:auto;padding:10px;border-top:1px solid var(--stroke-sub);color:var(--t3);font-size:12px}
+.content{flex:1;min-width:0;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;gap:14px}
+.pagehead{display:flex;align-items:center;gap:12px}
+.pagehead h1{font-size:20px;font-weight:600}
+.pagehead .sub{color:var(--t3);font-size:12px;margin-top:2px}
+.pagehead .acts{margin-left:auto;display:flex;gap:8px}
+.statusbar{height:28px;flex:none;display:flex;align-items:center;gap:16px;padding:0 14px;border-top:1px solid var(--stroke-sub);background:var(--bg-layer);color:var(--t3);font-size:12px}
+.statusbar .ok{color:var(--ok)}
+.card{background:var(--bg-card);border:1px solid var(--stroke-sub);border-radius:8px;padding:16px}
+.card h3{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--stroke);background:var(--bg-hover);color:var(--t1);cursor:pointer;font-size:13px}
+.btn:hover{background:var(--bg-active);border-color:#3d434b}
+.btn.pri{background:var(--acc-solid);border-color:var(--acc-solid);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--acc-solid-h)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--t2)}
+.btn.ghost:hover{background:var(--bg-hover);color:var(--t1)}
+.btn.danger-ghost{background:transparent;border-color:transparent;color:var(--err)}
+.btn.danger-ghost:hover{background:color-mix(in srgb,var(--err) 12%,transparent)}
+.btn.sm{height:26px;padding:0 10px;font-size:12px;gap:5px}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn .ic{width:14px;height:14px}
+.input,.select{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none;min-width:0}
+.input:focus,.select:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 25%,transparent)}
+.search{position:relative;display:inline-flex;align-items:center}
+.search .ic{position:absolute;left:10px;color:var(--t3);pointer-events:none}
+.search .input{padding-left:32px;width:240px}
+.cbx{width:15px;height:15px;accent-color:var(--acc);cursor:pointer}
+.chip{height:26px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:13px;border:1px solid var(--stroke);background:transparent;color:var(--t2);cursor:pointer;font-size:12px}
+.chip.on{background:color-mix(in srgb,var(--acc) 16%,transparent);border-color:var(--acc);color:var(--t1)}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.b-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:#5adc7c}
+.b-info{background:color-mix(in srgb,var(--info) 14%,transparent);color:#82bcff}
+.b-warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:#f5cb6b}
+.b-err{background:color-mix(in srgb,var(--err) 14%,transparent);color:#ffa198}
+.b-mut{background:var(--bg-active);color:#c6cdd6}
+.table{width:100%;border-collapse:collapse;font-size:13px}
+.table th{text-align:left;font-weight:500;color:var(--t3);font-size:12px;padding:8px 12px;border-bottom:1px solid var(--stroke);white-space:nowrap}
+.table td{padding:9px 12px;border-bottom:1px solid var(--stroke-sub);white-space:nowrap;vertical-align:middle}
+.table tbody tr:hover{background:var(--bg-hover)}
+.tablewrap{border:1px solid var(--stroke-sub);border-radius:8px;overflow:auto;background:var(--bg-card);max-height:none;flex-shrink:0}
+.mono{font-family:var(--mono);font-size:12px}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+.dim{color:var(--t3)}.muted{color:var(--t2)}.small{font-size:12px}
+.mt8{margin-top:8px}.mt12{margin-top:12px}
+.banner{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:6px;font-size:14px;border:1px solid}
+.banner.warn{background:color-mix(in srgb,var(--warn) 10%,transparent);border-color:color-mix(in srgb,var(--warn) 35%,transparent);color:#e8c268}
+.banner .ic{color:inherit}
+.progress{height:6px;border-radius:3px;background:var(--bg-active);overflow:hidden}
+.progress i{display:block;height:100%;border-radius:3px;background:var(--acc)}
+.spinner{width:14px;height:14px;border-radius:50%;border:2px solid var(--stroke);border-top-color:var(--acc);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.star{color:var(--t3);cursor:pointer;background:none;border:0;display:grid;place-items:center}
+.star.on{color:var(--warn)}
+::placeholder{color:var(--t2)}::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--bg-active);border-radius:5px;border:2px solid var(--bg-app)}
+::-webkit-scrollbar-thumb:hover{background:var(--stroke)}
+.rootrow{display:flex;align-items:center;gap:14px;padding:10px 4px;border-bottom:1px solid var(--stroke-sub)}
+.rootrow:last-child{border-bottom:0}
+.rootrow .ic{color:var(--acc)}
+</style>
+<style id="gfm-ui-patch">
+
+/* ===== gfm-ui-patch · 评审修订（离线自包含，无外部资源） ===== */
+html{color-scheme:dark}
+select,option{background-color:var(--bg-app);color:var(--t1)}
+select option{background-color:var(--bg-layer);color:var(--t1)}
+:root{--focus-ring:0 0 0 2px var(--bg-app),0 0 0 4px var(--acc)}
+.btn:focus-visible,.tbtn:focus-visible,.navitem:focus-visible,.tab:focus-visible,.chip:focus-visible,.star:focus-visible,.cbx:focus-visible,.input:focus-visible,.select:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn:focus-visible{box-shadow:var(--focus-ring)}
+.navitem:focus-visible,.tbtn:focus-visible{outline-offset:-2px}
+.btn{min-height:32px}
+.btn.sm{min-height:26px}
+.tablewrap{overscroll-behavior:contain}
+.table td .mono,.pathcell,.probe .path{overflow-wrap:anywhere}
+.demo-corner{position:fixed;right:12px;bottom:32px;z-index:40;pointer-events:none;font-size:12px;color:var(--t3);background:color-mix(in srgb,var(--bg-card) 90%,transparent);border:1px solid var(--stroke-sub);border-radius:4px;padding:2px 8px}
+.demo-tag{font-size:12px;color:var(--t3);white-space:nowrap}
+.gfm-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.62);display:grid;place-items:center;padding:24px;z-index:80}
+.gfm-backdrop[hidden]{display:none}
+.gfm-dialog{width:min(600px,100%);max-height:calc(100vh - 48px);overflow:auto;background:var(--bg-layer);border:1px solid var(--stroke);border-radius:12px;box-shadow:0 18px 56px rgba(0,0,0,.6);display:flex;flex-direction:column}
+.gfm-dialog>header{display:flex;align-items:center;gap:10px;padding:16px 20px;font-size:15px;font-weight:600;border-bottom:1px solid var(--stroke-sub);flex:none}
+.gfm-dialog>header .ic{color:var(--acc)}
+.gfm-dialog>header .ic.warn{color:var(--warn)}
+.gfm-dialog>header .ic.err{color:var(--err)}
+.gfm-dialog .gfm-body{padding:16px 20px;display:flex;flex-direction:column;gap:12px;color:var(--t2);font-size:13px;overflow:auto}
+.gfm-dialog .gfm-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--stroke-sub);background:var(--bg-card);flex-wrap:wrap;flex:none}
+.gfm-dialog h4{font-size:12px;color:var(--t1);letter-spacing:.02em}
+.gfm-kv{display:grid;grid-template-columns:132px minmax(0,1fr);gap:6px 12px;font-size:12px}
+.gfm-kv .k{color:var(--t3)}
+.gfm-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--t2)}
+.gfm-callout{border:1px solid color-mix(in srgb,var(--info) 35%,transparent);background:color-mix(in srgb,var(--info) 8%,transparent);border-radius:6px;padding:8px 12px;font-size:12px;color:#9cc8ff}
+.gfm-callout.warn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent);color:#f0cd7c}
+.gfm-callout.err{border-color:color-mix(in srgb,var(--err) 40%,transparent);background:color-mix(in srgb,var(--err) 8%,transparent);color:#ffb3a8}
+.gfm-toast{position:fixed;right:20px;top:52px;z-index:95;max-width:420px;background:var(--bg-layer);border:1px solid var(--stroke);border-left:3px solid var(--acc);border-radius:6px;padding:10px 14px;font-size:12.5px;color:var(--t1);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.gfm-toast[hidden]{display:none}
+.gfm-typed{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none;font-family:var(--mono);font-size:12px;width:100%}
+.gfm-typed:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 25%,transparent)}
+.btn[disabled],.btn:disabled{opacity:.4;cursor:not-allowed}
+.actionbar{position:sticky;bottom:-1px;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--stroke-sub);border-radius:8px;background:color-mix(in srgb,var(--bg-layer) 95%,transparent);box-shadow:0 -8px 24px rgba(0,0,0,.22)}
+.selbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.selbar .num{font-family:var(--mono);color:var(--t1)}
+.row-selected{background:color-mix(in srgb,var(--acc) 7%,transparent)!important}
+@media (max-width:1400px){.content{padding:16px 24px}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true"><defs>
+<symbol id="i-logo" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="i-fplus" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><line x1="12" y1="10" x2="12" y2="16"/><line x1="9" y1="13" x2="15" y2="13"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="m9 13-2 2 2 2"/><path d="m15 13 2 2-2 2"/></symbol>
+<symbol id="i-branch" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-merge" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 15a6 6 0 0 0-6-6H6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></symbol>
+<symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-sq" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+</defs></svg>
+
+<div class="win">
+  <header class="titlebar">
+    <div class="app"><svg class="ic"><use href="#i-logo"/></svg>GitFlow Manager</div>
+    <div class="tspace"></div>
+    <button class="tbtn" aria-label="最小化"><svg class="ic" style="width:12px;height:12px"><use href="#i-minus"/></svg></button>
+    <button class="tbtn" aria-label="最大化"><svg class="ic" style="width:12px;height:12px"><use href="#i-sq"/></svg></button>
+    <button class="tbtn close" aria-label="关闭"><svg class="ic" style="width:12px;height:12px"><use href="#i-x"/></svg></button>
+  </header>
+
+  <div class="shell">
+    <nav class="nav">
+      <div class="navsec">工作区</div>
+      <button class="navitem on"><svg class="ic"><use href="#i-folder"/></svg>项目管理</button>
+      <button class="navitem"><svg class="ic"><use href="#i-branch"/></svg>分支管理</button>
+      <div class="navsec">批量操作</div>
+      <button class="navitem"><svg class="ic"><use href="#i-merge"/></svg>批量合并</button>
+      <button class="navitem"><svg class="ic"><use href="#i-trash"/></svg>批量删除</button>
+      <div class="navsec">记录</div>
+      <button class="navitem"><svg class="ic"><use href="#i-history"/></svg>操作历史</button>
+      <button class="navitem"><svg class="ic"><use href="#i-gear"/></svg>设置</button>
+      <div class="navfoot">v1.0.0 · 24 个项目 · 3 个根目录</div>
+    </nav>
+
+    <main class="content">
+      <div class="pagehead">
+        <div class="grow">
+          <h1>项目管理</h1>
+          <div class="sub">24 个 Git 项目 · 3 个根目录 · 数据已持久化，重启自动恢复</div>
+        </div>
+        <div class="acts">
+          <button class="btn"><svg class="ic"><use href="#i-folder"/></svg>添加根目录</button>
+          <button class="btn"><svg class="ic"><use href="#i-file"/></svg>添加项目</button>
+          <button class="btn pri"><svg class="ic"><use href="#i-refresh"/></svg>重新扫描全部</button>
+        </div>
+      </div>
+
+      <div class="banner warn">
+        <svg class="ic"><use href="#i-refresh"/></svg>
+        <span class="grow">正在扫描 <b>D:\Projects\</b>　已访问 2,107 个目录 · 新发现 1 个项目（tools/deploy-kit）</span>
+        <button class="btn sm ghost" style="color:var(--warn)">取消扫描</button>
+      </div>
+
+      <div class="card">
+        <h3>扫描根目录</h3>
+        <div class="mt8">
+          <div class="rootrow">
+            <svg class="ic"><use href="#i-folder"/></svg>
+            <span class="mono grow">D:\Projects\</span>
+            <span class="dim small">深度 4 · 排除 node_modules, target</span>
+            <span class="badge b-mut">16 个项目</span>
+            <span class="dim small">上次扫描 09:41</span>
+            <button class="btn sm ghost"><svg class="ic"><use href="#i-refresh"/></svg>重新扫描</button>
+            <button class="btn sm danger-ghost">移除</button>
+          </div>
+          <div class="rootrow">
+            <svg class="ic"><use href="#i-folder"/></svg>
+            <span class="mono grow">D:\Code\</span>
+            <span class="dim small">深度 3 · 无排除</span>
+            <span class="badge b-mut">6 个项目</span>
+            <span class="dim small">上次扫描 昨天</span>
+            <button class="btn sm ghost"><svg class="ic"><use href="#i-refresh"/></svg>重新扫描</button>
+            <button class="btn sm danger-ghost">移除</button>
+          </div>
+          <div class="rootrow">
+            <svg class="ic"><use href="#i-folder"/></svg>
+            <span class="mono grow">E:\work\</span>
+            <span class="dim small">深度 4 · 排除 vendor, dist</span>
+            <span class="badge b-mut">2 个项目</span>
+            <span class="dim small">上次扫描 3 天前</span>
+            <button class="btn sm ghost"><svg class="ic"><use href="#i-refresh"/></svg>重新扫描</button>
+            <button class="btn sm danger-ghost">移除</button>
+          </div>
+        </div>
+        <p class="dim small mt8">移除根目录或项目仅删除软件内记录，不会删除磁盘上的任何文件。</p>
+      </div>
+
+      <div class="row">
+        <label class="search"><svg class="ic"><use href="#i-search"/></svg><input class="input" placeholder="搜索项目名称或路径…（Ctrl+F）"></label>
+        <button class="chip on">全部 24</button>
+        <button class="chip">收藏 3</button>
+        <button class="chip">待推送 2</button>
+        <button class="chip" style="border-color:color-mix(in srgb,var(--err) 45%,transparent);color:var(--err)">异常 1</button>
+        <span class="grow"></span>
+        <span class="dim small">排序</span>
+        <select class="select" style="width:130px"><option>按名称 A→Z</option><option>按收藏优先</option><option>按最近提交</option><option>按添加时间</option></select>
+      </div>
+
+      <div class="tablewrap" data-sel-scope>
+        <table class="table">
+          <thead><tr>
+            <th style="width:40px"><button class="btn sm ghost" data-select-all aria-label="全选或取消全选"><svg class="ic" aria-hidden="true" style="width:13px;height:13px"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M8 12.5l3 3 5.5-6"/></svg></button></th>
+            <th style="width:30px"></th>
+            <th>项目</th><th>当前分支</th><th>远程</th><th>同步状态</th><th>最近提交</th><th>项目状态</th><th style="text-align:right">操作</th>
+          </tr></thead>
+          <tbody>
+            <tr><td><input type="checkbox" class="cbx" data-row-check aria-label="选择 order-service"></td><td><button class="star on" aria-label="取消收藏"><svg class="ic fill" style="width:14px;height:14px"><use href="#i-star"/></svg></button></td><td><b>order-service</b><div class="dim small mono">D:\Projects\order-service</div></td><td class="mono">develop</td><td>origin</td><td><span class="badge b-warn">领先 2</span></td><td><span class="mono">f3a9c21</span> <span class="dim">3 小时前</span></td><td><span class="badge b-ok">有效</span></td><td style="text-align:right"><button class="btn sm ghost">详情</button><button class="btn sm ghost"><svg class="ic"><use href="#i-refresh"/></svg></button><button class="btn sm danger-ghost"><svg class="ic"><use href="#i-trash"/></svg></button></td></tr>
+            <tr><td><input type="checkbox" class="cbx" data-row-check checked aria-label="选择 payment-gateway"></td><td><button class="star on" aria-label="取消收藏"><svg class="ic fill" style="width:14px;height:14px"><use href="#i-star"/></svg></button></td><td><b>payment-gateway</b><div class="dim small mono">D:\Projects\payment-gateway</div></td><td class="mono">master</td><td>origin</td><td><span class="badge b-ok">已同步</span></td><td><span class="mono">8be10d4</span> <span class="dim">昨天</span></td><td><span class="badge b-ok">有效</span></td><td style="text-align:right"><button class="btn sm ghost">详情</button><button class="btn sm ghost"><svg class="ic"><use href="#i-refresh"/></svg></button><button class="btn sm danger-ghost"><svg class="ic"><use href="#i-trash"/></svg></button></td></tr>
+            <tr><td><input type="checkbox" class="cbx" data-row-check aria-label="选择 user-center"></td><td><button class="star" aria-label="收藏"><svg class="ic" style="width:14px;height:14px"><use href="#i-star"/></svg></button></td><td><b>user-center</b><div class="dim small mono">D:\Projects\company\user-center</div></td><td class="mono">release/2.4</td><td>gitlab</td><td><span class="badge b-info">落后 1</span></td><td><span class="mono">1c04f7e</span> <span class="dim">2 天前</span></td><td><span class="badge b-ok">有效</span></td><td style="text-align:right"><button class="btn sm ghost">详情</button><button class="btn sm ghost"><svg class="ic"><use href="#i-refresh"/></svg></button><button class="btn sm danger-ghost"><svg class="ic"><use href="#i-trash"/></svg></button></td></tr>
+            <tr style="background:color-mix(in srgb,var(--err) 6%,transparent)"><td><input type="checkbox" class="cbx" data-row-check aria-label="选择 legacy-api"></td><td><button class="star" aria-label="收藏"><svg class="ic" style="width:14px;height:14px"><use href="#i-star"/></svg></button></td><td><b>legacy-api</b><div class="dim small mono">D:\Projects\legacy-api</div></td><td class="dim">—</td><td class="dim">—</td><td class="dim">—</td><td class="dim">校验于 今天 10:21</td><td><span class="badge b-err"><svg class="ic" style="width:11px;height:11px"><use href="#i-warn"/></svg>路径不可用</span></td><td style="text-align:right"><button class="btn sm ghost" style="color:var(--warn)">重新定位</button><button class="btn sm danger-ghost">移除记录</button></td></tr>
+            <tr><td><input type="checkbox" class="cbx" data-row-check aria-label="选择 infra-scripts"></td><td><button class="star" aria-label="收藏"><svg class="ic" style="width:14px;height:14px"><use href="#i-star"/></svg></button></td><td><b>infra-scripts</b><div class="dim small mono">D:\Projects\tools\infra-scripts</div></td><td class="mono">main</td><td>origin</td><td><span class="badge b-ok">已同步</span></td><td><span class="mono">a77b930</span> <span class="dim">5 天前</span></td><td><span class="badge b-ok">有效</span></td><td style="text-align:right"><button class="btn sm ghost">详情</button><button class="btn sm ghost"><svg class="ic"><use href="#i-refresh"/></svg></button><button class="btn sm danger-ghost"><svg class="ic"><use href="#i-trash"/></svg></button></td></tr>
+            
+          </tbody>
+        </table>
+      </div>
+      <div class="row small">
+        <span class="dim">已选 <b class="num" data-count-selected>1</b> 项</span>
+        <button class="btn sm" data-select-invert>反选</button>
+        <button class="btn sm">刷新所选</button>
+        <button class="btn sm danger-ghost">移除所选记录</button>
+        <span class="grow"></span>
+        <span class="dim">显示 5 / 24 个项目</span>
+      </div>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <span class="demo-tag">示例数据 · 项目管理 · 不执行真实 Git</span>
+    <span class="ok">Git 2.45.1.windows.1</span>
+    <span>数据库正常</span>
+    <span>扫描任务运行中（1）</span>
+    <span style="margin-left:auto">GitFlow Manager v1.0.0</span>
+  </footer>
+</div>
+
+<script id="gfm-sim">
+/* 设计稿内联交互模拟：仅演示可达性，不调用 Git、不访问网络、不写文件。 */
+(() => {
+  var dialogs = Array.prototype.slice.call(document.querySelectorAll('[data-gfm-dialog]'));
+  var lastFocus = null;
+  function scopeOf(el){
+    return el.closest('[data-sel-scope]') || document;
+  }
+  function visibleDialog(){ return dialogs.filter(function(d){ return !d.hidden; })[0] || null; }
+  function openDialog(id){
+    var d = id ? document.getElementById(id) : null; if(!d || !d.hasAttribute('data-gfm-dialog')) return;
+    lastFocus = document.activeElement;
+    d.hidden = false;
+    var f = d.querySelector('[data-autofocus]') || d.querySelector('input:not([type="hidden"]),button:not([disabled]),select,textarea,a[href]');
+    if(f) f.focus();
+  }
+  function closeDialog(d){
+    if(!d) return; d.hidden = true;
+    if(lastFocus && document.contains(lastFocus)) lastFocus.focus();
+  }
+  function toast(msg){
+    var t = document.getElementById('gfm-toast');
+    if(!t){ t = document.createElement('div'); t.id='gfm-toast'; t.className='gfm-toast'; t.setAttribute('role','status'); t.setAttribute('aria-live','polite'); document.body.appendChild(t); }
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function(){ t.hidden = true; }, 4200);
+  }
+  function refreshSelection(){
+    Array.prototype.forEach.call(document.querySelectorAll('[data-count-selected]'), function(el){
+      var scope = scopeOf(el);
+      el.textContent = String(scope.querySelectorAll('[data-row-check]:checked').length);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-select-all]'), function(b){
+      var boxes = Array.prototype.slice.call(scopeOf(b).querySelectorAll('[data-row-check]:not([disabled])'));
+      var all = boxes.length > 0 && boxes.every(function(x){ return x.checked; });
+      b.setAttribute('aria-pressed', all ? 'true' : 'false');
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-row-check]'), function(cb){
+      var tr = cb.closest('tr'); if(tr) tr.classList.toggle('row-selected', cb.checked);
+    });
+  }
+  function refreshTyped(){
+    Array.prototype.forEach.call(document.querySelectorAll('[data-typed-confirm]'), function(inp){
+      var need = inp.getAttribute('data-typed-confirm');
+      var btn = document.getElementById(inp.getAttribute('data-confirm-button'));
+      if(!btn){ var d = inp.closest('[data-gfm-dialog]'); if(d) btn = d.querySelector('[data-confirm-button],#branch-del-btn'); }
+      if(btn) btn.disabled = inp.value.trim() !== need;
+    });
+  }
+  document.addEventListener('change', function(e){
+    if(e.target.matches('[data-row-check]')) refreshSelection();
+  });
+  document.addEventListener('input', function(e){
+    if(e.target.matches('[data-typed-confirm]')) refreshTyped();
+  });
+  document.addEventListener('click', function(e){
+    var o = e.target.closest('[data-open]');
+    if(o){ e.preventDefault(); openDialog(o.getAttribute('data-open')); return; }
+    var b = e.target.closest('[data-branch-delete]');
+    if(b){
+      e.preventDefault();
+      var name = b.getAttribute('data-branch-delete');
+      var remote = b.getAttribute('data-remote') || 'origin';
+      var dlg = document.getElementById('dlg-branch-delete');
+      if(dlg){
+        Array.prototype.forEach.call(dlg.querySelectorAll('[data-branch-name]'), function(n){ n.textContent = name; });
+        Array.prototype.forEach.call(dlg.querySelectorAll('[data-remote-name]'), function(r){ r.textContent = remote; });
+        var inp = dlg.querySelector('[data-typed-confirm]');
+        if(inp){ inp.setAttribute('data-typed-confirm', name); inp.value=''; }
+        var btn = dlg.querySelector('[data-confirm-button],#branch-del-btn'); if(btn) btn.disabled = true;
+        openDialog('dlg-branch-delete');
+        if(inp) inp.focus();
+      }
+      return;
+    }
+    var all = e.target.closest('[data-select-all]');
+    if(all){
+      e.preventDefault();
+      var boxes = Array.prototype.slice.call(scopeOf(all).querySelectorAll('[data-row-check]:not([disabled])'));
+      var target = !(boxes.length > 0 && boxes.every(function(x){ return x.checked; }));
+      boxes.forEach(function(x){ x.checked = target; });
+      refreshSelection();
+      return;
+    }
+    var inv = e.target.closest('[data-select-invert]');
+    if(inv){
+      e.preventDefault();
+      Array.prototype.slice.call(scopeOf(inv).querySelectorAll('[data-row-check]:not([disabled])')).forEach(function(x){ x.checked = !x.checked; });
+      refreshSelection();
+      return;
+    }
+    var s = e.target.closest('[data-sim]');
+    if(s && !s.disabled){ e.preventDefault(); toast(s.getAttribute('data-sim') || '已模拟操作（示例数据，不执行 Git）'); }
+    var c = e.target.closest('[data-close]');
+    if(c){ e.preventDefault(); closeDialog(c.closest('[data-gfm-dialog]')); return; }
+  });
+  document.addEventListener('keydown', function(e){
+    var d = visibleDialog();
+    if(!d) return;
+    if(e.key === 'Escape'){ e.preventDefault(); closeDialog(d); return; }
+    if(e.key === 'Tab'){
+      var f = Array.prototype.slice.call(d.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function(el){ return el.offsetParent !== null; });
+      if(!f.length) return;
+      var first = f[0], last = f[f.length-1];
+      if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+      else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+    }
+  });
+  window.gfmToast = toast;
+  refreshSelection(); refreshTyped();
+})();
+</script>
+
+</body>
+</html>

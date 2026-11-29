@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GitFlow Manager · 06a 单项目合并 · 离线阻断</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg-app:#141619;--bg-layer:#1d2025;--bg-card:#23262c;--bg-hover:#2a2e35;--bg-active:#31363e;
+  --stroke:#33383f;--stroke-sub:#2a2e34;--t1:#e9ecf1;--t2:#a6adb8;--t3:#96a0ad;
+  --acc:#4c8dff;--acc-h:#6ba1ff;--acc-p:#3d7be8;--acc-solid:#2863c7;--acc-solid-h:#285fc4;--acc-solid-p:#2659b8;--ok:#3fb950;--warn:#d9a21b;--err:#ff8a7a;--err-solid:#d63c2e;--info:#58a6ff;--pur:#b98bf9;
+  --r-s:4px;--r-m:6px;--r-l:10px;
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",monospace;
+}
+html,body{height:100%}
+body{font-family:var(--font);font-size:13px;line-height:1.5;color:var(--t1);background:var(--bg-app);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+svg{flex:none}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.win{height:100vh;display:flex;flex-direction:column;min-width:1120px}
+.titlebar{height:40px;flex:none;display:flex;align-items:center;background:var(--bg-layer);border-bottom:1px solid var(--stroke-sub);padding-left:24px;padding-right:24px;gap:10px}
+.titlebar .app{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+.titlebar .app .ic{color:var(--acc)}
+.tspace{flex:1;height:100%}
+.tbtn{width:46px;height:40px;display:grid;place-items:center;color:var(--t2);border:0;background:transparent;cursor:pointer}
+.tbtn:hover{background:var(--bg-hover);color:var(--t1)}
+.tbtn.close:hover{background:#c42b1c;color:#fff}
+.shell{flex:1;display:flex;min-height:0}
+.nav{width:216px;flex:none;background:var(--bg-layer);border-right:1px solid var(--stroke-sub);padding:12px 16px 12px 24px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.navsec{font-size:12px;color:var(--t3);padding:12px 10px 6px;letter-spacing:.05em}
+.navitem{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:6px;color:var(--t2);cursor:pointer;border:0;background:transparent;text-align:left;width:100%;position:relative}
+.navitem:hover{background:var(--bg-hover);color:var(--t1)}
+.navitem.on{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--t1)}
+.navitem.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--acc)}
+.navfoot{margin-top:auto;padding:10px;border-top:1px solid var(--stroke-sub);color:var(--t3);font-size:12px}
+.content{flex:1;min-width:0;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;gap:14px}
+@media (max-width:1280px){.content{padding:16px 24px}}
+@media (max-width:1180px){.flowline{flex-wrap:wrap;gap:12px}.mergearrow{min-width:0;flex-direction:row;padding:0}.mergearrow .ln{display:none}}
+.statusbar{height:28px;flex:none;display:flex;align-items:center;gap:16px;padding:0 14px;border-top:1px solid var(--stroke-sub);background:var(--bg-layer);color:var(--t3);font-size:12px}
+.statusbar .ok{color:var(--ok)}
+.card{background:var(--bg-card);border:1px solid var(--stroke-sub);border-radius:8px;padding:16px}
+.card h3{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--stroke);background:var(--bg-hover);color:var(--t1);cursor:pointer;font-size:13px}
+.btn:hover{background:var(--bg-active);border-color:#3d434b}
+.btn.pri{background:var(--acc-solid);border-color:var(--acc-solid);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--acc-solid-h)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--t2)}
+.btn.ghost:hover{background:var(--bg-hover);color:var(--t1)}
+.btn.big{height:40px;padding:0 22px;font-size:14px;border-radius:8px}
+.btn .ic{width:15px;height:15px}
+.select{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none;min-width:0}
+.select:focus{border-color:var(--acc)}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.b-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:#5adc7c}
+.b-info{background:color-mix(in srgb,var(--info) 14%,transparent);color:#82bcff}
+.b-warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:#f5cb6b}
+.b-err{background:color-mix(in srgb,var(--err) 14%,transparent);color:#ffa198}
+.b-mut{background:var(--bg-active);color:#c6cdd6}
+.b-pur{background:color-mix(in srgb,var(--pur) 16%,transparent);color:#c9a8ff}
+.mono{font-family:var(--mono);font-size:12px}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+.dim{color:var(--t3)}.muted{color:var(--t2)}.small{font-size:12px}
+.mt8{margin-top:8px}.mt12{margin-top:12px}.mt16{margin-top:16px}
+.cbx{width:15px;height:15px;accent-color:var(--acc);cursor:pointer}
+.checklist{display:flex;flex-direction:column;gap:8px}
+.checkitem{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--stroke-sub);border-radius:6px;background:var(--bg-app);font-size:13px}
+.checkitem.ok{border-left:3px solid var(--ok)}
+.checkitem.warn{border-left:3px solid var(--warn)}
+.checkitem .t{color:var(--t3);font-size:12px;margin-left:auto}
+.flowline{display:flex;align-items:stretch;gap:0;justify-content:center}
+.mergenode{flex:1;max-width:330px;border:1px solid var(--stroke);border-radius:8px;padding:12px 16px;background:var(--bg-app)}
+.mergenode.src{border-color:color-mix(in srgb,var(--pur) 55%,transparent)}
+.mergenode.dst{border-color:color-mix(in srgb,var(--acc) 55%,transparent)}
+.mergenode .lb{font-size:12px;color:var(--t2);letter-spacing:.04em}
+.mergenode .br{font-size:17px;font-weight:600;font-family:var(--mono);margin-top:4px}
+.mergenode .sub{font-size:13px;color:var(--t2);margin-top:5px;line-height:1.5}
+.mergenode select,.mergenode .select{margin-top:8px;width:100%;height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 9px;color:var(--t1);outline:none;color-scheme:dark}
+.mergenode select option{background:var(--bg-layer);color:var(--t1)}
+.mergenode select:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 22%,transparent)}
+.checkitem.info{border-left:3px solid var(--info)}
+.mergearrow{display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--pur);gap:2px;padding:0 22px;min-width:96px}
+.mergearrow .ln{width:56px;height:2px;background:linear-gradient(90deg,var(--pur),var(--acc));border-radius:1px}
+.mergearrow span{font-size:12px;color:var(--t3)}
+.radio{display:flex;align-items:center;gap:6px;cursor:pointer}
+.radio input{accent-color:var(--acc)}
+.fieldlabel{font-size:12px;color:var(--t3);margin-bottom:6px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,380px);gap:16px;align-items:start}
+::placeholder{color:var(--t2)}::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--bg-active);border-radius:5px;border:2px solid var(--bg-app)}
+::-webkit-scrollbar-thumb:hover{background:var(--stroke)}
+</style>
+<style id="gfm-ui-patch">
+
+/* ===== gfm-ui-patch · 评审修订（离线自包含，无外部资源） ===== */
+html{color-scheme:dark}
+select,option{background-color:var(--bg-app);color:var(--t1)}
+select option{background-color:var(--bg-layer);color:var(--t1)}
+:root{--focus-ring:0 0 0 2px var(--bg-app),0 0 0 4px var(--acc)}
+.btn:focus-visible,.tbtn:focus-visible,.navitem:focus-visible,.tab:focus-visible,.chip:focus-visible,.star:focus-visible,.cbx:focus-visible,.input:focus-visible,.select:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn:focus-visible{box-shadow:var(--focus-ring)}
+.navitem:focus-visible,.tbtn:focus-visible{outline-offset:-2px}
+.btn{min-height:32px}
+.btn.sm{min-height:26px}
+.tablewrap{overscroll-behavior:contain}
+.table td .mono,.pathcell,.probe .path{overflow-wrap:anywhere}
+.demo-corner{position:fixed;right:12px;bottom:32px;z-index:40;pointer-events:none;font-size:12px;color:var(--t3);background:color-mix(in srgb,var(--bg-card) 90%,transparent);border:1px solid var(--stroke-sub);border-radius:4px;padding:2px 8px}
+.demo-tag{font-size:12px;color:var(--t3);white-space:nowrap}
+.gfm-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.62);display:grid;place-items:center;padding:24px;z-index:80}
+.gfm-backdrop[hidden]{display:none}
+.gfm-dialog{width:min(600px,100%);max-height:calc(100vh - 48px);overflow:auto;background:var(--bg-layer);border:1px solid var(--stroke);border-radius:12px;box-shadow:0 18px 56px rgba(0,0,0,.6);display:flex;flex-direction:column}
+.gfm-dialog>header{display:flex;align-items:center;gap:10px;padding:16px 20px;font-size:15px;font-weight:600;border-bottom:1px solid var(--stroke-sub);flex:none}
+.gfm-dialog>header .ic{color:var(--acc)}
+.gfm-dialog>header .ic.warn{color:var(--warn)}
+.gfm-dialog>header .ic.err{color:var(--err)}
+.gfm-dialog .gfm-body{padding:16px 20px;display:flex;flex-direction:column;gap:12px;color:var(--t2);font-size:13px;overflow:auto}
+.gfm-dialog .gfm-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--stroke-sub);background:var(--bg-card);flex-wrap:wrap;flex:none}
+.gfm-dialog h4{font-size:12px;color:var(--t1);letter-spacing:.02em}
+.gfm-kv{display:grid;grid-template-columns:132px minmax(0,1fr);gap:6px 12px;font-size:12px}
+.gfm-kv .k{color:var(--t3)}
+.gfm-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--t2)}
+.gfm-callout{border:1px solid color-mix(in srgb,var(--info) 35%,transparent);background:color-mix(in srgb,var(--info) 8%,transparent);border-radius:6px;padding:8px 12px;font-size:12px;color:#9cc8ff}
+.gfm-callout.warn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent);color:#f0cd7c}
+.gfm-callout.err{border-color:color-mix(in srgb,var(--err) 40%,transparent);background:color-mix(in srgb,var(--err) 8%,transparent);color:#ffb3a8}
+.gfm-toast{position:fixed;right:20px;top:52px;z-index:95;max-width:420px;background:var(--bg-layer);border:1px solid var(--stroke);border-left:3px solid var(--acc);border-radius:6px;padding:10px 14px;font-size:12.5px;color:var(--t1);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.gfm-toast[hidden]{display:none}
+.gfm-typed{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none;font-family:var(--mono);font-size:12px;width:100%}
+.gfm-typed:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 25%,transparent)}
+.btn[disabled],.btn:disabled{opacity:.4;cursor:not-allowed}
+.actionbar{position:sticky;bottom:-1px;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--stroke-sub);border-radius:8px;background:color-mix(in srgb,var(--bg-layer) 95%,transparent);box-shadow:0 -8px 24px rgba(0,0,0,.22)}
+.selbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.selbar .num{font-family:var(--mono);color:var(--t1)}
+.row-selected{background:color-mix(in srgb,var(--acc) 7%,transparent)!important}
+@media (max-width:1400px){.content{padding:16px 24px}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+</style>
+<style id="variant-css">
+
+/* ==== variant styles ==== */
+.variant-chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:4px;font-size:12px;color:var(--t2);border:1px dashed var(--stroke);background:var(--bg-layer);white-space:nowrap}
+.vstate{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-radius:8px;border:1px solid var(--stroke);background:var(--bg-app);font-size:13px;color:var(--t2);line-height:1.55}
+.vstate .ic{margin-top:2px}
+.vstate b{color:var(--t1)}
+.vstate.err{border-color:color-mix(in srgb,var(--err) 42%,transparent);background:color-mix(in srgb,var(--err) 8%,transparent)}
+.vstate.warn{border-color:color-mix(in srgb,var(--warn) 42%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
+.vstate.ok{border-color:color-mix(in srgb,var(--ok) 42%,transparent);background:color-mix(in srgb,var(--ok) 8%,transparent)}
+.vstate.info{border-color:color-mix(in srgb,var(--info) 42%,transparent);background:color-mix(in srgb,var(--info) 8%,transparent)}
+.empty{padding:42px 20px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px}
+.empty .big{width:58px;height:58px;border-radius:16px;border:1px dashed var(--stroke);display:grid;place-items:center;color:var(--t3);background:var(--bg-app);margin-bottom:4px}
+.empty .big .ic{width:26px;height:26px;stroke-width:1.4}
+.empty h2{font-size:16px;font-weight:600;color:var(--t1)}
+.empty p{max-width:560px;color:var(--t2);font-size:13px;line-height:1.6}
+.empty .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px}
+.kv3{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kv3 .cell{border:1px solid var(--stroke-sub);border-radius:6px;background:var(--bg-app);padding:9px 12px}
+.kv3 .k{font-size:12px;color:var(--t3)}
+.kv3 .v{font-size:13px;font-weight:600;margin-top:2px;color:var(--t1)}
+.kv3 .v.mono{font-size:12px}
+.ro-note{font-size:12px;color:var(--t3);line-height:1.6}
+.table td.wrapcell{white-space:normal}
+.rec-list{display:flex;flex-direction:column;gap:8px}
+.rec-item{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--stroke-sub);border-radius:6px;background:var(--bg-app)}
+.rec-item .ic{margin-top:2px}
+.rec-item .grow{min-width:0}
+.rec-item .path{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;line-height:1.5}
+.rec-item .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.vgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);gap:16px;align-items:start}
+.vgrid>*{min-width:0}
+@media (max-width:1180px){.vgrid{grid-template-columns:minmax(0,1fr)}}
+.steps4{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.steps4 .s{border:1px solid var(--stroke-sub);border-radius:6px;background:var(--bg-app);padding:10px 12px;font-size:12px;color:var(--t2)}
+.steps4 .s .n{font-family:var(--mono);font-size:12px;color:var(--t3);display:block;margin-bottom:4px}
+.steps4 .s b{color:var(--t1)}
+.disabled-note{font-size:12px;color:var(--t3)}
+.btn[disabled]{pointer-events:auto}
+
+
+</style>
+<style id="gfm-interaction-layout">
+/* Shared inline rules: each screen remains independently usable from file://. */
+[hidden]{display:none!important}
+:root{--gfm-gap:10px;--gfm-radius:8px;--gfm-focus:var(--acc);--gfm-pad:24px}
+.win,.shell,.content,.content>*{min-width:0}.content{min-height:0}.content>*{flex-shrink:0}
+.navitem,.btn:is(a){text-decoration:none}.navitem{flex-shrink:0}
+.btn,.badge,.phase{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
+.btn{padding-block:4px;line-height:1.5}.btn.big{min-height:40px}.btn.xl{min-height:42px}.badge{min-height:20px;line-height:1.35;padding-block:2px}
+.row,.acts,.actionbar,.selbar,.statusbar,.tabs,.phases,.btnrow{flex-wrap:wrap}.row>*,.grid2>*,.grid-h>*,.gfm-kv>*,.info>*,.kv>*{min-width:0}
+.row>input[type=checkbox],.row>input[type=radio]{flex:none}.row>select,.row>input,.select,.input{max-width:100%}
+.content :is(.mono,.path,.pathcell,.wrapcell,.sub,.gfm-callout,.banner,.what,.tt),.gfm-dialog,.dlg,.probe,.log{overflow-wrap:anywhere}
+.banner{flex-wrap:wrap}.banner>.grow{flex:1 1 220px}.banner .btn{flex:none}
+.statusbar{height:auto;min-height:28px;row-gap:2px;padding-block:3px}.demo-tag{white-space:normal}
+.tablewrap{max-width:100%;min-width:0;overflow:auto;scrollbar-gutter:stable}.table td,.table th{overflow-wrap:anywhere}.tablewrap:focus-visible{outline-offset:-3px}
+.actionbar{position:static}.gfm-dialog,.dlg{min-width:0}.gfm-dialog{overflow:hidden}.gfm-dialog.wide{width:min(760px,100%)}
+.gfm-dialog h2{font-size:15px;font-weight:600}.gfm-dialog .gfm-body,.dlg>.body{min-height:0;overflow:auto;scroll-padding:12px;overscroll-behavior:contain}.gfm-dialog .gfm-foot,.dlg>footer{flex-wrap:wrap}
+.gfm-dialog .gfm-kv{grid-template-columns:minmax(86px,126px) minmax(0,1fr)}.gfm-toast{max-width:min(420px,calc(100% - 40px))}
+.gfm-typed:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--gfm-focus);outline-offset:2px}
+.safety-mono{overflow-wrap:anywhere;word-break:normal;user-select:text}.safety-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.safety-list{display:grid;gap:8px}.safety-list>article,.safety-item{padding:10px 12px;border:1px solid var(--stroke-sub);border-radius:var(--gfm-radius);background:var(--bg-app);min-width:0}
+.safety-list h3{margin-bottom:6px}.safety-field{display:grid;gap:5px}.safety-fields{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.safety-fields>.safety-field{flex:1 1 150px;min-width:0}
+.safety-stack{display:grid;gap:12px;min-width:0}.empty-note{padding:20px 14px;text-align:center;color:var(--t2)}
+.mode-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mode-row label{display:inline-flex;align-items:center;gap:6px}.safety-buttons{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.safety-buttons .btn{flex:none}
+.gfm-dialog .tablewrap{max-height:230px}.demo-corner{max-width:calc(100% - 24px);z-index:81}
+body:has([data-gfm-dialog]:not([hidden])) .demo-corner{display:none!important}
+@media(max-width:1120px){.gfm-dialog{max-height:calc(100dvh - 32px)}.gfm-backdrop{padding:16px}.grid-h .opi{flex-wrap:wrap}.btn.big{padding-inline:14px}.badge{line-height:1.5}}
+@media(max-width:950px){.win{min-width:0}.nav{width:148px;padding-inline:12px}.safety-grid,.content>.grid2,.content>.grid-h{grid-template-columns:minmax(0,1fr)}.content{padding-inline:16px}.flowline{flex-wrap:wrap}}
+@media(max-width:620px){.shell{flex-direction:column}.nav{width:100%;flex-direction:row;overflow:auto;padding:4px 8px;gap:4px}.navitem{width:auto;white-space:nowrap}.navsec,.navfoot{display:none}.titlebar{padding-inline:12px}.content>.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.content{padding-inline:12px}.gfm-dialog .gfm-kv{grid-template-columns:minmax(70px,92px) minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<svg id="variant-symbols" style="display:none" aria-hidden="true"><defs><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol><symbol id="i-ext" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol></defs></svg>
+
+<svg style="display:none" aria-hidden="true"><defs>
+<symbol id="i-logo" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="i-branch" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-merge" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 15a6 6 0 0 0-6-6H6"/></symbol>
+<symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-sq" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+</defs></svg>
+
+<div class="win">
+  <header class="titlebar">
+    <div class="app"><svg class="ic" aria-hidden="true"><use href="#i-logo"/></svg>GitFlow Manager</div>
+    <div class="tspace"></div>
+    <button class="tbtn" aria-label="最小化"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-minus"/></svg></button>
+    <button class="tbtn" aria-label="最大化"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-sq"/></svg></button>
+    <button class="tbtn close" aria-label="关闭"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-x"/></svg></button>
+  </header>
+
+  <div class="shell">
+    <nav class="nav">
+      <div class="navsec">工作区</div>
+      <a class="navitem" href="03-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86.html"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg>项目管理</a>
+      <a class="navitem" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html"><svg class="ic" aria-hidden="true"><use href="#i-branch"/></svg>分支管理</a>
+      <div class="navsec">批量操作</div>
+      <a class="navitem on" href="08-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6.html" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-merge"/></svg>批量合并</a>
+      <a class="navitem" href="09-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4.html"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>批量删除</a>
+      <div class="navsec">记录</div>
+      <a class="navitem" href="10-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2%E4%B8%8E%E8%BF%9B%E5%BA%A6%E7%BB%93%E6%9E%9C.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>操作历史</a>
+      <a class="navitem" href="11-%E8%AE%BE%E7%BD%AE.html"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg>设置</a>
+      <div class="navfoot">v1.0.0</div>
+    </nav>
+
+    <main class="content">
+
+      <div class="row">
+        <h1 style="font-size:20px;font-weight:600">单项目合并</h1>
+        <span class="variant-chip">离线 / Fetch 失败</span>
+        <span class="badge b-err">已阻断 · 未执行任何写操作</span>
+        <span class="grow"></span>
+        <span class="dim small">项目</span>
+        <select class="select" style="width:190px" aria-label="项目" disabled><option>order-service · D:\Projects\order-service</option></select>
+        <span class="dim small">Remote</span>
+        <select class="select" style="width:110px" aria-label="Remote" disabled><option>origin</option></select>
+      </div>
+
+      <div class="vstate err">
+        <svg class="ic" aria-hidden="true" style="color:var(--err)"><use href="#i-warn"/></svg>
+        <div class="grow">
+          <b>合并前 Fetch 失败（网络不可达）</b>
+          <div class="mt8" style="font-size:14px;line-height:1.6;color:var(--t2)">无法确认 origin/develop 与 origin/master 的最新 OID，因此合并、推送与本地应用全部禁用。界面中的提交号来自 10:24 的缓存，<b>不能冒充最新远端</b>。恢复网络后请重新 Fetch；本页未修改任何仓库或工作区。</div>
+        </div>
+        <button class="btn" data-sim="已模拟重新 Fetch：仍不可达（示例，不访问网络）"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>重新 Fetch</button>
+      </div>
+
+      <div class="card">
+        <div class="flowline">
+          <div class="mergenode src" style="opacity:.75">
+            <div class="lb">源分支 SOURCE</div>
+            <select class="select" aria-label="源分支" disabled><option>develop（缓存 · 未确认最新）</option></select>
+            <div class="sub">缓存提交 <b class="mono">f3a9c21</b> · Fetch 失败 · 不可用于合并</div>
+          </div>
+          <div class="mergearrow">
+            <svg class="ic" aria-hidden="true" style="width:22px;height:22px"><use href="#i-merge"/></svg>
+            <div class="ln"></div>
+            <span>已阻断</span>
+          </div>
+          <div class="mergenode dst" style="opacity:.75">
+            <div class="lb">目标分支 TARGET</div>
+            <select class="select" aria-label="目标分支" disabled><option>master（缓存 · 未确认最新）</option></select>
+            <div class="sub">缓存 OID <b class="mono">9d2f118</b> · Fetch 失败 · 旧值门禁不可用</div>
+          </div>
+        </div>
+        <p class="dim small mt12" style="text-align:center">离线时不允许以缓存结果代替 Fetch；合并按钮保持禁用，预检只读仍可执行。</p>
+      </div>
+
+      <div class="vgrid">
+        <div class="card">
+          <h3>合并选项（只读审阅）</h3>
+          <div class="mt12" style="display:flex;flex-direction:column;gap:12px">
+            <label class="row"><input type="checkbox" class="cbx" disabled><b>准备后审阅推送</b><span class="dim small">Fetch 失败，写入不可用</span></label>
+            <div class="row">
+              <span class="fieldlabel" style="margin:0">合并策略</span>
+              <label class="radio"><input type="radio" name="st6a" checked disabled>自动（允许快进）</label>
+              <label class="radio"><input type="radio" name="st6a" disabled>始终生成合并提交（--no-ff）</label>
+            </div>
+            <div class="row small"><span class="badge b-err">Fetch 失败</span><span class="badge b-mut">快速模式 · 当前 2.45.1</span><span class="badge b-warn">远端门禁待复核</span></div>
+            <div class="gfm-callout warn">离线禁用原因：确认源、所选目标基线和远端旧值前，都须完成本次受控 Fetch；缓存值只用于展示。不会自动重试网络，也不会自动回退到“无 Fetch”路径。</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <h3 class="grow">预检查结果</h3>
+            <span class="badge b-err">2 通过 · 2 阻断</span>
+          </div>
+          <div class="checklist mt12">
+            <div class="checkitem ok"><svg class="ic" aria-hidden="true" style="color:var(--ok)"><use href="#i-check"/></svg>Git 环境正常（当前 2.45.1；快速档夹具示例）</div>
+            <div class="checkitem ok"><svg class="ic" aria-hidden="true" style="color:var(--ok)"><use href="#i-check"/></svg>工作区干净，无进行中的合并 / 变基操作</div>
+            <div class="checkitem warn"><svg class="ic" aria-hidden="true" style="color:var(--warn)"><use href="#i-warn"/></svg>远端 Fetch 失败（网络不可达）<span class="t">缓存值不可用于合并</span></div>
+            <div class="checkitem warn"><svg class="ic" aria-hidden="true" style="color:var(--warn)"><use href="#i-warn"/></svg>远端旧值门禁无法复核<span class="t">禁止推送 / 远程写</span></div>
+          </div>
+          <div class="row mt16">
+            <button class="btn pri big grow" style="justify-content:center" disabled title="离线 / Fetch 失败：合并已阻断"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>合并已禁用</button>
+            <button class="btn big" data-sim="仅预检完成：只读检查，未执行任何 Git 写入（示例）">仅预检（只读）</button>
+          </div>
+          <div class="gfm-callout mt12" role="note">恢复步骤：检查网络 / 代理 → 点击「重新 Fetch」→ 成功后重新预检。离线期间可继续浏览项目记录，但不会写入仓库。</div>
+          <p class="dim small mt8" style="text-align:center">未生成合并提交 · 未推送 · 未更新本地分支</p>
+        </div>
+      </div>
+
+    </main>
+  </div>
+<footer class="statusbar">
+    <span class="demo-tag">示例数据 · 离线阻断 · 不执行真实 Git</span>
+    <span class="ok">Git 2.45.1.windows.1</span>
+    <span>数据库正常</span>
+    <span>合并已阻断 · Fetch 未完成</span>
+    <span style="margin-left:auto">GitFlow Manager v1.0.0</span>
+  </footer>
+</div>
+
+<script id="gfm-sim">
+/* Offline demo: no Git, network calls, storage, or file writes. */
+(() => {
+  const q = (s, root = document) => root.querySelector(s);
+  const all = (s, root = document) => [...root.querySelectorAll(s)];
+  const dialogs = all('[data-gfm-dialog]');
+  const focusables = 'a[href],button:not(:disabled),input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])';
+  let active, trigger, inerted = [];
+  const candidates = d => all(focusables, d).filter(el => el.getClientRects().length && !el.closest('[inert]'));
+  function setBackground(d) {
+    inerted = [];
+    for (let el = d; el && el !== document.body; el = el.parentElement) {
+      for (const other of el.parentElement.children) {
+        if (other !== el && !other.inert && !other.matches('script,style,#gfm-toast,.demo-corner')) {
+          other.inert = true; inerted.push(other);
+        }
+      }
+    }
+  }
+  function valid(d) {
+    return all('[data-typed-confirm]', d).every(i => i.value === i.dataset.typedConfirm)
+      && all('[data-ack]', d).every(i => i.checked);
+  }
+  function syncDialog(d) {
+    if (!d) return;
+    for (const b of all('[data-confirm]', d)) b.disabled = !valid(d) || d.dataset.blocked === 'true';
+  }
+  function openDialog(id, from) {
+    const d = typeof id === 'string' ? document.getElementById(id) : id;
+    if (!d || !d.matches('[data-gfm-dialog]') || active) return false;
+    const event = new CustomEvent('gfm:beforeopen', {cancelable:true, detail:{trigger:from}});
+    if (!d.dispatchEvent(event)) return false;
+    trigger = from || document.activeElement; active = d;
+    for (const i of all('[data-typed-confirm]', d)) i.value = '';
+    for (const i of all('[data-ack]', d)) i.checked = false;
+    syncDialog(d); d.hidden = false;
+    setBackground(d);
+    const body = q('.gfm-body,.body', d); if (body) body.scrollTop = 0;
+    (q('[data-autofocus]', d) || q('[data-close]',d) || candidates(d)[0] || q('[role=dialog]',d)).focus({preventScroll:true});
+    return true;
+  }
+  function closeDialog() {
+    if (!active) return;
+    const d = active;
+    const fallback = d.dataset.return;
+    if (fallback) { location.assign(fallback); return; }
+    d.hidden = true; active = null;
+    for (const el of inerted) el.inert = false;
+    inerted = [];
+    for (const i of all('[data-typed-confirm]', d)) i.value = '';
+    for (const i of all('[data-ack]', d)) i.checked = false;
+    syncDialog(d);
+    if (trigger?.isConnected && !trigger.disabled) trigger.focus({preventScroll:true});
+    trigger = null;
+  }
+  const live = document.createElement('div');
+  live.id='gfm-toast'; live.className='gfm-toast'; live.setAttribute('role','status'); live.hidden=true;
+  document.body.append(live);
+  let timer;
+  function toast(msg) {
+    live.hidden=false; live.textContent=msg;
+    clearTimeout(timer); timer=setTimeout(() => { live.hidden=true; live.textContent=''; },4200);
+  }
+  const scope = el => el.closest('[data-sel-scope]') || document;
+  const boxes = root => all('[data-row-check]:not(:disabled)',root).filter(el => !el.closest('[hidden]'));
+  function refreshSelection() {
+    all('[data-count-selected]').forEach(el => { el.textContent=boxes(scope(el)).filter(x=>x.checked).length; });
+    all('[data-select-all], [data-select-invert]').forEach(b => {
+      const items=boxes(scope(b)); b.disabled=!items.length;
+      if(b.hasAttribute('data-select-all')) b.setAttribute('aria-pressed',String(!!items.length&&items.every(x=>x.checked)));
+    });
+    all('[data-row-check]').forEach(c => c.closest('tr')?.classList.toggle('row-selected',c.checked && !c.disabled));
+    document.dispatchEvent(new Event('gfm:selection'));
+  }
+  document.addEventListener('input', e => { if (e.target.closest('[data-gfm-dialog]')) syncDialog(active); });
+  document.addEventListener('change', e => { if (e.target.matches('[data-row-check]')) refreshSelection(); if(e.target.closest('[data-gfm-dialog]')) syncDialog(active); });
+  document.addEventListener('click', e => {
+    const b=e.target.closest('button,a'); if(!b||b.disabled) return;
+    if(active && !active.contains(b)) { e.preventDefault(); return; }
+    if(b.hasAttribute('data-open')) {e.preventDefault();openDialog(b.dataset.open,b);return;}
+    if(b.hasAttribute('data-confirm') && (!active || !valid(active) || active.dataset.blocked==='true')) {e.preventDefault();return;}
+    if(b.matches('[data-select-all],[data-select-invert]')) {
+      e.preventDefault(); const items=boxes(scope(b)), next=!items.every(x=>x.checked);
+      items.forEach(c=>c.checked=b.hasAttribute('data-select-invert')?!c.checked:next);
+      refreshSelection();return;
+    }
+    if(b.hasAttribute('data-sim')) {e.preventDefault();toast(b.dataset.sim || '仅为原型演示，未执行真实操作。');}
+    if(b.hasAttribute('data-close')) {e.preventDefault();closeDialog();return;}
+    if(b.hasAttribute('data-next')) {e.preventDefault();location.assign(b.dataset.next);}
+  });
+  document.addEventListener('keydown',e=>{
+    if(!active) {
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f') {const f=q('.search input:not(:disabled)');if(f){e.preventDefault();f.focus();}}
+      return;
+    }
+    if(e.key==='Escape'){e.preventDefault();closeDialog();return;}
+    if(e.key!=='Tab')return;
+    const f=candidates(active);
+    if(!f.length){e.preventDefault();return;}
+    const n=f.indexOf(document.activeElement);
+    if(n<0 || (e.shiftKey ? n===0 : n===f.length-1)){e.preventDefault();(e.shiftKey?f.at(-1):f[0]).focus();}
+  });
+  document.addEventListener('focusin',e=>{if(active&&!active.contains(e.target))(candidates(active)[0]||q('[role=dialog]',active)).focus();});
+  for(const el of all('.tablewrap,.log,.oplist')) {
+    if(!el.hasAttribute('tabindex')) el.tabIndex=0;
+    if(!el.hasAttribute('aria-label')) el.setAttribute('aria-label',el.matches('.log')?'可滚动日志':el.matches('.oplist')?'可滚动历史记录':'可滚动表格');
+  }
+  for (const el of all('.tbtn')) {el.disabled=true;el.title='原型不控制系统窗口';}
+  window.gfm={openDialog, closeDialog, toast, refreshSelection};
+  window.gfmToast=toast;
+  refreshSelection();
+  const initial=dialogs.find(d=>d.hasAttribute('data-initial-dialog'));
+  if(initial) openDialog(initial);
+})();
+</script>
+
+</body>
+</html>

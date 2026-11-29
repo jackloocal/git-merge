@@ -1,0 +1,44 @@
+[package]
+name = "gitflow-manager"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "GitFlow Manager - native Windows Git branch manager"
+publish = false
+
+[dependencies]
+slint = { version = "=1.13.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030", "raw-window-handle-06"] }
+raw-window-handle = "0.6"
+windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+# 与 slint 1.13.1 共用同一字体数据库：启动时把 MiSans 以内存字体注册进 Slint 的
+# 线程本地 fontdb（公开 slint facade 未导出注册 API）。版本必须与 slint 锁定一致。
+i-slint-common = { version = "=1.13.1", features = ["shared-fontdb"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_UI_Accessibility",
+  "Win32_System_Threading",
+  "Win32_System_JobObjects",
+  "Win32_System_IO",
+  "Win32_Storage_FileSystem",
+  "Win32_Security",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemInformation",
+  "Win32_System_Pipes",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+slint-build = "1.13"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

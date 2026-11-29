@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GitFlow Manager · 08a 批量合并 · 推送部分成功</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg-app:#141619;--bg-layer:#1d2025;--bg-card:#23262c;--bg-hover:#2a2e35;--bg-active:#31363e;
+  --stroke:#33383f;--stroke-sub:#2a2e34;--t1:#e9ecf1;--t2:#a6adb8;--t3:#96a0ad;
+  --acc:#4c8dff;--acc-h:#6ba1ff;--acc-p:#3d7be8;--acc-solid:#2863c7;--acc-solid-h:#285fc4;--acc-solid-p:#2659b8;--ok:#3fb950;--warn:#d9a21b;--err:#ff8a7a;--err-solid:#d63c2e;--info:#58a6ff;--pur:#b98bf9;
+  --r-s:4px;--r-m:6px;--r-l:10px;
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",monospace;
+}
+html,body{height:100%}
+body{font-family:var(--font);font-size:13px;line-height:1.5;color:var(--t1);background:var(--bg-app);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+svg{flex:none}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.win{height:100vh;display:flex;flex-direction:column;min-width:1120px}
+.titlebar{height:40px;flex:none;display:flex;align-items:center;background:var(--bg-layer);border-bottom:1px solid var(--stroke-sub);padding-left:24px;padding-right:24px;gap:10px}
+.titlebar .app{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+.titlebar .app .ic{color:var(--acc)}
+.tspace{flex:1;height:100%}
+.tbtn{width:46px;height:40px;display:grid;place-items:center;color:var(--t2);border:0;background:transparent;cursor:pointer}
+.tbtn:hover{background:var(--bg-hover);color:var(--t1)}
+.tbtn.close:hover{background:#c42b1c;color:#fff}
+.shell{flex:1;display:flex;min-height:0}
+.nav{width:216px;flex:none;background:var(--bg-layer);border-right:1px solid var(--stroke-sub);padding:12px 16px 12px 24px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.navsec{font-size:12px;color:var(--t3);padding:12px 10px 6px;letter-spacing:.05em}
+.navitem{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:6px;color:var(--t2);cursor:pointer;border:0;background:transparent;text-align:left;width:100%;position:relative}
+.navitem:hover{background:var(--bg-hover);color:var(--t1)}
+.navitem.on{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--t1)}
+.navitem.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--acc)}
+.navfoot{margin-top:auto;padding:10px;border-top:1px solid var(--stroke-sub);color:var(--t3);font-size:12px}
+.content{flex:1;min-width:0;overflow:auto;padding:20px 24px;display:flex;flex-direction:column;gap:14px}
+.statusbar{height:28px;flex:none;display:flex;align-items:center;gap:16px;padding:0 14px;border-top:1px solid var(--stroke-sub);background:var(--bg-layer);color:var(--t3);font-size:12px}
+.statusbar .ok{color:var(--ok)}
+.card{background:var(--bg-card);border:1px solid var(--stroke-sub);border-radius:8px;padding:16px}
+.card h3{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--stroke);background:var(--bg-hover);color:var(--t1);cursor:pointer;font-size:13px}
+.btn:hover{background:var(--bg-active);border-color:#3d434b}
+.btn.pri{background:var(--acc-solid);border-color:var(--acc-solid);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--acc-solid-h)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--t2)}
+.btn.ghost:hover{background:var(--bg-hover);color:var(--t1)}
+.btn.danger-ghost{background:transparent;border-color:transparent;color:var(--err)}
+.btn.danger-ghost:hover{background:color-mix(in srgb,var(--err) 12%,transparent)}
+.btn.big{height:40px;padding:0 22px;font-size:14px;border-radius:8px}
+.btn .ic{width:14px;height:14px}
+.select{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none}
+.select:focus{border-color:var(--acc)}
+.cbx{width:15px;height:15px;accent-color:var(--acc);cursor:pointer}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.b-ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:#5adc7c}
+.b-info{background:color-mix(in srgb,var(--info) 14%,transparent);color:#82bcff}
+.b-warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:#f5cb6b}
+.b-err{background:color-mix(in srgb,var(--err) 14%,transparent);color:#ffa198}
+.b-mut{background:var(--bg-active);color:#c6cdd6}
+.b-pur{background:color-mix(in srgb,var(--pur) 16%,transparent);color:#c9a8ff}
+.table{width:100%;border-collapse:collapse;font-size:13px}
+.table th{text-align:left;font-weight:500;color:var(--t3);font-size:12px;padding:8px 12px;border-bottom:1px solid var(--stroke);white-space:nowrap;position:sticky;top:0;background:var(--bg-card);z-index:1}
+.table td{padding:9px 12px;border-bottom:1px solid var(--stroke-sub);white-space:nowrap;vertical-align:middle}
+.table tbody tr:hover{background:var(--bg-hover)}
+.tablewrap{border:1px solid var(--stroke-sub);border-radius:8px;overflow:auto;background:var(--bg-card);flex-shrink:0}
+.mono{font-family:var(--mono);font-size:12px}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+.dim{color:var(--t3)}.muted{color:var(--t2)}.small{font-size:12px}
+.mt8{margin-top:8px}.mt12{margin-top:12px}.mt16{margin-top:16px}
+.progress{height:6px;border-radius:3px;background:var(--bg-active);overflow:hidden}
+.progress i{display:block;height:100%;border-radius:3px;background:var(--acc)}
+.spinner{width:14px;height:14px;border-radius:50%;border:2px solid var(--stroke);border-top-color:var(--acc);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.phases{display:flex;gap:10px;align-items:center}
+.phase{display:flex;align-items:center;gap:8px;padding:8px 16px;border-radius:20px;border:1px solid var(--stroke);font-size:12.5px;color:var(--t2)}
+.phase.cur{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--t1);font-weight:600}
+.phase.done{border-color:color-mix(in srgb,var(--ok) 45%,transparent);color:var(--ok)}
+.fieldlabel{font-size:12px;color:var(--t3);margin-bottom:6px;display:block}
+.grid2{display:grid;grid-template-columns:minmax(240px,296px) minmax(0,1fr);gap:16px;align-items:start}
+.grid2>*{min-width:0}
+.tablewrap{max-width:100%}
+.tablewrap>.table{min-width:740px}
+.table td.wrapcell{white-space:normal;line-height:1.5}
+.pagehead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.pagehead h1{font-size:20px;font-weight:600}
+.pagehead .sub{color:var(--t3);font-size:12px;margin-top:2px}
+.pagehead .acts{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.phases{flex-wrap:wrap;gap:8px}
+.phase.abort{border-color:color-mix(in srgb,var(--err) 45%,transparent);color:var(--err)}
+.table{min-width:740px}
+@media (max-width:1280px){.grid2{grid-template-columns:minmax(232px,280px) minmax(0,1fr)}.content{padding:16px 18px}.select{max-width:100%}}
+@media (max-width:1120px){.grid2{grid-template-columns:minmax(220px,260px) minmax(0,1fr)}}
+.optrow{display:flex;flex-direction:column;gap:12px}
+::placeholder{color:var(--t2)}::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--bg-active);border-radius:5px;border:2px solid var(--bg-app)}
+::-webkit-scrollbar-thumb:hover{background:var(--stroke)}
+</style>
+<style id="gfm-ui-patch">
+
+/* ===== gfm-ui-patch · 评审修订（离线自包含，无外部资源） ===== */
+html{color-scheme:dark}
+select,option{background-color:var(--bg-app);color:var(--t1)}
+select option{background-color:var(--bg-layer);color:var(--t1)}
+:root{--focus-ring:0 0 0 2px var(--bg-app),0 0 0 4px var(--acc)}
+.btn:focus-visible,.tbtn:focus-visible,.navitem:focus-visible,.tab:focus-visible,.chip:focus-visible,.star:focus-visible,.cbx:focus-visible,.input:focus-visible,.select:focus-visible,textarea:focus-visible,a:focus-visible,[tabindex]:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn:focus-visible{box-shadow:var(--focus-ring)}
+.navitem:focus-visible,.tbtn:focus-visible{outline-offset:-2px}
+.btn{min-height:32px}
+.btn.sm{min-height:26px}
+.tablewrap{overscroll-behavior:contain}
+.table td .mono,.pathcell,.probe .path{overflow-wrap:anywhere}
+.demo-corner{position:fixed;right:12px;bottom:32px;z-index:40;pointer-events:none;font-size:12px;color:var(--t3);background:color-mix(in srgb,var(--bg-card) 90%,transparent);border:1px solid var(--stroke-sub);border-radius:4px;padding:2px 8px}
+.demo-tag{font-size:12px;color:var(--t3);white-space:nowrap}
+.gfm-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.62);display:grid;place-items:center;padding:24px;z-index:80}
+.gfm-backdrop[hidden]{display:none}
+.gfm-dialog{width:min(600px,100%);max-height:calc(100vh - 48px);overflow:auto;background:var(--bg-layer);border:1px solid var(--stroke);border-radius:12px;box-shadow:0 18px 56px rgba(0,0,0,.6);display:flex;flex-direction:column}
+.gfm-dialog>header{display:flex;align-items:center;gap:10px;padding:16px 20px;font-size:15px;font-weight:600;border-bottom:1px solid var(--stroke-sub);flex:none}
+.gfm-dialog>header .ic{color:var(--acc)}
+.gfm-dialog>header .ic.warn{color:var(--warn)}
+.gfm-dialog>header .ic.err{color:var(--err)}
+.gfm-dialog .gfm-body{padding:16px 20px;display:flex;flex-direction:column;gap:12px;color:var(--t2);font-size:13px;overflow:auto}
+.gfm-dialog .gfm-foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--stroke-sub);background:var(--bg-card);flex-wrap:wrap;flex:none}
+.gfm-dialog h4{font-size:12px;color:var(--t1);letter-spacing:.02em}
+.gfm-kv{display:grid;grid-template-columns:132px minmax(0,1fr);gap:6px 12px;font-size:12px}
+.gfm-kv .k{color:var(--t3)}
+.gfm-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--t2)}
+.gfm-callout{border:1px solid color-mix(in srgb,var(--info) 35%,transparent);background:color-mix(in srgb,var(--info) 8%,transparent);border-radius:6px;padding:8px 12px;font-size:12px;color:#9cc8ff}
+.gfm-callout.warn{border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent);color:#f0cd7c}
+.gfm-callout.err{border-color:color-mix(in srgb,var(--err) 40%,transparent);background:color-mix(in srgb,var(--err) 8%,transparent);color:#ffb3a8}
+.gfm-toast{position:fixed;right:20px;top:52px;z-index:95;max-width:420px;background:var(--bg-layer);border:1px solid var(--stroke);border-left:3px solid var(--acc);border-radius:6px;padding:10px 14px;font-size:12.5px;color:var(--t1);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.gfm-toast[hidden]{display:none}
+.gfm-typed{height:32px;background:var(--bg-app);border:1px solid var(--stroke);border-radius:6px;padding:0 10px;color:var(--t1);outline:none;font-family:var(--mono);font-size:12px;width:100%}
+.gfm-typed:focus{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 25%,transparent)}
+.btn[disabled],.btn:disabled{opacity:.4;cursor:not-allowed}
+.actionbar{position:sticky;bottom:-1px;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--stroke-sub);border-radius:8px;background:color-mix(in srgb,var(--bg-layer) 95%,transparent);box-shadow:0 -8px 24px rgba(0,0,0,.22)}
+.selbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.selbar .num{font-family:var(--mono);color:var(--t1)}
+.row-selected{background:color-mix(in srgb,var(--acc) 7%,transparent)!important}
+@media (max-width:1400px){.content{padding:16px 24px}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+</style>
+<style id="variant-css">
+
+/* ==== variant styles ==== */
+.variant-chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:4px;font-size:12px;color:var(--t2);border:1px dashed var(--stroke);background:var(--bg-layer);white-space:nowrap}
+.vstate{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-radius:8px;border:1px solid var(--stroke);background:var(--bg-app);font-size:13px;color:var(--t2);line-height:1.55}
+.vstate .ic{margin-top:2px}
+.vstate b{color:var(--t1)}
+.vstate.err{border-color:color-mix(in srgb,var(--err) 42%,transparent);background:color-mix(in srgb,var(--err) 8%,transparent)}
+.vstate.warn{border-color:color-mix(in srgb,var(--warn) 42%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
+.vstate.ok{border-color:color-mix(in srgb,var(--ok) 42%,transparent);background:color-mix(in srgb,var(--ok) 8%,transparent)}
+.vstate.info{border-color:color-mix(in srgb,var(--info) 42%,transparent);background:color-mix(in srgb,var(--info) 8%,transparent)}
+.empty{padding:42px 20px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px}
+.empty .big{width:58px;height:58px;border-radius:16px;border:1px dashed var(--stroke);display:grid;place-items:center;color:var(--t3);background:var(--bg-app);margin-bottom:4px}
+.empty .big .ic{width:26px;height:26px;stroke-width:1.4}
+.empty h2{font-size:16px;font-weight:600;color:var(--t1)}
+.empty p{max-width:560px;color:var(--t2);font-size:13px;line-height:1.6}
+.empty .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px}
+.kv3{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kv3 .cell{border:1px solid var(--stroke-sub);border-radius:6px;background:var(--bg-app);padding:9px 12px}
+.kv3 .k{font-size:12px;color:var(--t3)}
+.kv3 .v{font-size:13px;font-weight:600;margin-top:2px;color:var(--t1)}
+.kv3 .v.mono{font-size:12px}
+.ro-note{font-size:12px;color:var(--t3);line-height:1.6}
+.table td.wrapcell{white-space:normal}
+.rec-list{display:flex;flex-direction:column;gap:8px}
+.rec-item{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--stroke-sub);border-radius:6px;background:var(--bg-app)}
+.rec-item .ic{margin-top:2px}
+.rec-item .grow{min-width:0}
+.rec-item .path{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;line-height:1.5}
+.rec-item .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.vgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);gap:16px;align-items:start}
+.vgrid>*{min-width:0}
+@media (max-width:1180px){.vgrid{grid-template-columns:minmax(0,1fr)}}
+.steps4{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.steps4 .s{border:1px solid var(--stroke-sub);border-radius:6px;background:var(--bg-app);padding:10px 12px;font-size:12px;color:var(--t2)}
+.steps4 .s .n{font-family:var(--mono);font-size:12px;color:var(--t3);display:block;margin-bottom:4px}
+.steps4 .s b{color:var(--t1)}
+.disabled-note{font-size:12px;color:var(--t3)}
+.btn[disabled]{pointer-events:auto}
+
+
+</style>
+<style id="gfm-interaction-layout">
+/* Shared inline rules: each screen remains independently usable from file://. */
+[hidden]{display:none!important}
+:root{--gfm-gap:10px;--gfm-radius:8px;--gfm-focus:var(--acc);--gfm-pad:24px}
+.win,.shell,.content,.content>*{min-width:0}.content{min-height:0}.content>*{flex-shrink:0}
+.navitem,.btn:is(a){text-decoration:none}.navitem{flex-shrink:0}
+.btn,.badge,.phase{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
+.btn{padding-block:4px;line-height:1.5}.btn.big{min-height:40px}.btn.xl{min-height:42px}.badge{min-height:20px;line-height:1.35;padding-block:2px}
+.row,.acts,.actionbar,.selbar,.statusbar,.tabs,.phases,.btnrow{flex-wrap:wrap}.row>*,.grid2>*,.grid-h>*,.gfm-kv>*,.info>*,.kv>*{min-width:0}
+.row>input[type=checkbox],.row>input[type=radio]{flex:none}.row>select,.row>input,.select,.input{max-width:100%}
+.content :is(.mono,.path,.pathcell,.wrapcell,.sub,.gfm-callout,.banner,.what,.tt),.gfm-dialog,.dlg,.probe,.log{overflow-wrap:anywhere}
+.banner{flex-wrap:wrap}.banner>.grow{flex:1 1 220px}.banner .btn{flex:none}
+.statusbar{height:auto;min-height:28px;row-gap:2px;padding-block:3px}.demo-tag{white-space:normal}
+.tablewrap{max-width:100%;min-width:0;overflow:auto;scrollbar-gutter:stable}.table td,.table th{overflow-wrap:anywhere}.tablewrap:focus-visible{outline-offset:-3px}
+.actionbar{position:static}.gfm-dialog,.dlg{min-width:0}.gfm-dialog{overflow:hidden}.gfm-dialog.wide{width:min(760px,100%)}
+.gfm-dialog h2{font-size:15px;font-weight:600}.gfm-dialog .gfm-body,.dlg>.body{min-height:0;overflow:auto;scroll-padding:12px;overscroll-behavior:contain}.gfm-dialog .gfm-foot,.dlg>footer{flex-wrap:wrap}
+.gfm-dialog .gfm-kv{grid-template-columns:minmax(86px,126px) minmax(0,1fr)}.gfm-toast{max-width:min(420px,calc(100% - 40px))}
+.gfm-typed:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--gfm-focus);outline-offset:2px}
+.safety-mono{overflow-wrap:anywhere;word-break:normal;user-select:text}.safety-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.safety-list{display:grid;gap:8px}.safety-list>article,.safety-item{padding:10px 12px;border:1px solid var(--stroke-sub);border-radius:var(--gfm-radius);background:var(--bg-app);min-width:0}
+.safety-list h3{margin-bottom:6px}.safety-field{display:grid;gap:5px}.safety-fields{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.safety-fields>.safety-field{flex:1 1 150px;min-width:0}
+.safety-stack{display:grid;gap:12px;min-width:0}.empty-note{padding:20px 14px;text-align:center;color:var(--t2)}
+.mode-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mode-row label{display:inline-flex;align-items:center;gap:6px}.safety-buttons{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.safety-buttons .btn{flex:none}
+.gfm-dialog .tablewrap{max-height:230px}.demo-corner{max-width:calc(100% - 24px);z-index:81}
+body:has([data-gfm-dialog]:not([hidden])) .demo-corner{display:none!important}
+@media(max-width:1120px){.gfm-dialog{max-height:calc(100dvh - 32px)}.gfm-backdrop{padding:16px}.grid-h .opi{flex-wrap:wrap}.btn.big{padding-inline:14px}.badge{line-height:1.5}}
+@media(max-width:950px){.win{min-width:0}.nav{width:148px;padding-inline:12px}.safety-grid,.content>.grid2,.content>.grid-h{grid-template-columns:minmax(0,1fr)}.content{padding-inline:16px}.flowline{flex-wrap:wrap}}
+@media(max-width:620px){.shell{flex-direction:column}.nav{width:100%;flex-direction:row;overflow:auto;padding:4px 8px;gap:4px}.navitem{width:auto;white-space:nowrap}.navsec,.navfoot{display:none}.titlebar{padding-inline:12px}.content>.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.content{padding-inline:12px}.gfm-dialog .gfm-kv{grid-template-columns:minmax(70px,92px) minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<svg id="variant-symbols" style="display:none" aria-hidden="true"><defs><symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol><symbol id="i-ext" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol></defs></svg>
+
+<svg style="display:none" aria-hidden="true"><defs>
+<symbol id="i-logo" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="i-branch" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-merge" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 15a6 6 0 0 0-6-6H6"/></symbol>
+<symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 17V3"/><path d="m6 9 6-6 6 6"/><path d="M4 21h16"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-sq" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+</defs></svg>
+
+<div class="win">
+  <header class="titlebar">
+    <div class="app"><svg class="ic" aria-hidden="true"><use href="#i-logo"/></svg>GitFlow Manager</div>
+    <div class="tspace"></div>
+    <button class="tbtn" aria-label="最小化"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-minus"/></svg></button>
+    <button class="tbtn" aria-label="最大化"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-sq"/></svg></button>
+    <button class="tbtn close" aria-label="关闭"><svg class="ic" aria-hidden="true" style="width:12px;height:12px"><use href="#i-x"/></svg></button>
+  </header>
+
+  <div class="shell">
+    <nav class="nav">
+      <div class="navsec">工作区</div>
+      <a class="navitem" href="03-%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86.html"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg>项目管理</a>
+      <a class="navitem" href="05-%E5%88%86%E6%94%AF%E7%AE%A1%E7%90%86.html"><svg class="ic" aria-hidden="true"><use href="#i-branch"/></svg>分支管理</a>
+      <div class="navsec">批量操作</div>
+      <a class="navitem on" href="08-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6.html" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-merge"/></svg>批量合并</a>
+      <a class="navitem" href="09-%E6%89%B9%E9%87%8F%E5%88%A0%E9%99%A4.html"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>批量删除</a>
+      <div class="navsec">记录</div>
+      <a class="navitem" href="10-%E6%93%8D%E4%BD%9C%E5%8E%86%E5%8F%B2%E4%B8%8E%E8%BF%9B%E5%BA%A6%E7%BB%93%E6%9E%9C.html"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg>操作历史</a>
+      <a class="navitem" href="11-%E8%AE%BE%E7%BD%AE.html"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg>设置</a>
+      <div class="navfoot">v1.0.0</div>
+    </nav>
+
+    <main class="content">
+<div class="pagehead"><div class="grow"><h1>批量合并</h1><div class="sub">独立演示批次 B-1120 · 冻结成员与执行记录只读</div></div><div class="acts"><a class="btn pri" href="19-%E7%8A%B6%E6%80%81-%E6%89%B9%E9%87%8F%E9%83%A8%E5%88%86%E6%88%90%E5%8A%9F.html" >查看部分结果</a> <a class="btn ghost" href="08-%E6%89%B9%E9%87%8F%E5%90%88%E5%B9%B6.html" >阶段一中止示例</a></div></div>
+  <div class="grid2">
+    <section class="card safety-stack"><h3>冻结计划</h3><div class="gfm-kv"><span class="k">源 → 目标</span><span><code class="mono safety-mono">refs/heads/develop → refs/heads/master</code></span><span class="k">成员</span><span>5（按 seq 固定）</span><span class="k">模式</span><span>Push · 派发并发 1</span><span class="k">准备</span><span>5/5 已锚定 · 零推送</span><span class="k">屏障</span><span>全员计划持久化后已确认</span><span class="k">本地策略</span><span>普通仓库无外部排他；不执行本地 CAS</span></div>
+    <label class="safety-field">选择互斥的结果示例<select class="select" id="batch-example"><option value="lost">回报丢失 → 结果未知</option><option value="rejected">收到明确拒绝 → 已拒绝</option></select></label><p class="dim small">两个示例各自独立；同一串行批次不会先拒绝一个成员、再派发产生未知。</p></section>
+    <section class="safety-stack">
+      <div class="card safety-stack"><div class="phases"><span class="phase done">阶段一 · 准备 5/5</span><span class="phase abort">阶段二 · 停在第 3 项</span></div>
+      <div class="progress" role="progressbar" aria-label="远端派发成员数" aria-valuemin="0" aria-valuemax="5" aria-valuenow="3"><i style="width:60%;background:var(--warn)"></i></div>
+      <div class="row" aria-live="polite"><span class="badge b-mut">已派发 3 / 5</span><span class="badge b-ok">已确认更新 2</span><span class="badge b-warn" id="batch-stop">结果未知 1</span><span class="badge b-mut">未发送 2</span></div>
+      <p class="dim small">每个成员在启动前单独复核并持久化当次派发意图；先记录最终回报再考虑下一项。</p></div>
+      <div id="batch-lost"><div class="tablewrap" ><table class="table"><thead><tr><th scope="col">顺序</th><th scope="col">项目</th><th scope="col">Remote</th><th scope="col">远端效果</th><th scope="col">当前观测／本地／清理</th></tr></thead><tbody><tr><td>1</td><td>order-service</td><td>origin</td><td><span class="badge b-ok">已确认更新</span></td><td>本地待应用 · 当前远端未再观测</td></tr><tr><td>2</td><td>payment-gateway</td><td>origin</td><td><span class="badge b-ok">已确认更新</span></td><td>本地待应用 · 当前远端未再观测</td></tr><tr><td>3</td><td>user-center</td><td>gitlab</td><td><span class="badge b-warn">结果未知</span></td><td>无同次回报 · 保留结果锚点 · 只读核验</td></tr><tr><td>4</td><td>web-portal</td><td>origin</td><td><span class="badge b-mut">未发送</span></td><td>未提交成员派发意图；准备结果保留</td></tr><tr><td>5</td><td>infra-scripts</td><td>origin</td><td><span class="badge b-mut">未发送</span></td><td>未提交成员派发意图；准备结果保留</td></tr></tbody></table></div></div>
+      <div id="batch-rejected" hidden><div class="tablewrap" ><table class="table"><thead><tr><th scope="col">顺序</th><th scope="col">项目</th><th scope="col">Remote</th><th scope="col">远端效果</th><th scope="col">当前观测／本地／清理</th></tr></thead><tbody><tr><td>1</td><td>order-service</td><td>origin</td><td><span class="badge b-ok">已确认更新</span></td><td>本地待应用 · 当前远端未再观测</td></tr><tr><td>2</td><td>payment-gateway</td><td>origin</td><td><span class="badge b-ok">已确认更新</span></td><td>本地待应用 · 当前远端未再观测</td></tr><tr><td>3</td><td>user-center</td><td>gitlab</td><td><span class="badge b-err">已拒绝</span></td><td>同次拒绝回报 · 保留现场 · 不强推</td></tr><tr><td>4</td><td>web-portal</td><td>origin</td><td><span class="badge b-mut">未发送</span></td><td>未提交成员派发意图；准备结果保留</td></tr><tr><td>5</td><td>infra-scripts</td><td>origin</td><td><span class="badge b-mut">未发送</span></td><td>未提交成员派发意图；准备结果保留</td></tr></tbody></table></div></div>
+      <div class="actionbar"><span class="dim small grow">已停止，无活动派发。已确认效果不自动回滚；未知不重发、不自动应用。</span><button class="btn sm" id="batch-observe" data-open="dlg-batch-observe">只读核验第 3 项…</button></div>
+      <p class="dim small" id="batch-observed" role="status">当前远端观测：未查询</p>
+    </section>
+  </div><div class="gfm-backdrop" id="dlg-batch-observe" data-gfm-dialog hidden>
+  <section class="gfm-dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-batch-observe-title" tabindex="-1">
+    <header><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><h2 id="dlg-batch-observe-title">只读核验 · B-1120 / seq 3</h2></header>
+    <div class="gfm-body"><div class="gfm-kv"><span class="k">项目</span><span>user-center</span><span class="k">端点</span><span>gitlab · <code class="mono safety-mono">https://gitlab.example.test/team/user-center.git</code></span><span class="k">目标 ref</span><span><code class="mono safety-mono">refs/heads/master</code></span><span class="k">冻结旧 OID</span><span><code class="mono safety-mono">77c01eef863b945f0869ef621871494715290ebe</code></span><span class="k">期望新 OID</span><span><code class="mono safety-mono">77d0bead7620ae69d1d765b59f9147c71a3a2d8e</code></span></div><div class="gfm-callout warn">即使当前达到期望，也不是本次服务端确认。</div></div>
+    <footer class="gfm-foot"><button class="btn ghost" data-close>取消</button><button class="btn pri" id="observe-batch" data-close>记录模拟观察</button></footer>
+  </section>
+</div>
+    </main>
+  </div>
+
+  
+
+  <footer class="statusbar">
+    <span class="demo-tag">示例数据 · 推送部分成功 · 不执行真实 Git</span>
+    <span class="ok">Git 2.45.1.windows.1</span>
+    <span>数据库正常</span>
+    
+    <span>B-1120 · 第 3 项后停止 · 2 未发送</span>
+    <span style="margin-left:auto">GitFlow Manager v1.0.0</span>
+  </footer>
+</div>
+
+<script id="gfm-sim">
+/* Offline demo: no Git, network calls, storage, or file writes. */
+(() => {
+  const q = (s, root = document) => root.querySelector(s);
+  const all = (s, root = document) => [...root.querySelectorAll(s)];
+  const dialogs = all('[data-gfm-dialog]');
+  const focusables = 'a[href],button:not(:disabled),input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])';
+  let active, trigger, inerted = [];
+  const candidates = d => all(focusables, d).filter(el => el.getClientRects().length && !el.closest('[inert]'));
+  function setBackground(d) {
+    inerted = [];
+    for (let el = d; el && el !== document.body; el = el.parentElement) {
+      for (const other of el.parentElement.children) {
+        if (other !== el && !other.inert && !other.matches('script,style,#gfm-toast,.demo-corner')) {
+          other.inert = true; inerted.push(other);
+        }
+      }
+    }
+  }
+  function valid(d) {
+    return all('[data-typed-confirm]', d).every(i => i.value === i.dataset.typedConfirm)
+      && all('[data-ack]', d).every(i => i.checked);
+  }
+  function syncDialog(d) {
+    if (!d) return;
+    for (const b of all('[data-confirm]', d)) b.disabled = !valid(d) || d.dataset.blocked === 'true';
+  }
+  function openDialog(id, from) {
+    const d = typeof id === 'string' ? document.getElementById(id) : id;
+    if (!d || !d.matches('[data-gfm-dialog]') || active) return false;
+    const event = new CustomEvent('gfm:beforeopen', {cancelable:true, detail:{trigger:from}});
+    if (!d.dispatchEvent(event)) return false;
+    trigger = from || document.activeElement; active = d;
+    for (const i of all('[data-typed-confirm]', d)) i.value = '';
+    for (const i of all('[data-ack]', d)) i.checked = false;
+    syncDialog(d); d.hidden = false;
+    setBackground(d);
+    const body = q('.gfm-body,.body', d); if (body) body.scrollTop = 0;
+    (q('[data-autofocus]', d) || q('[data-close]',d) || candidates(d)[0] || q('[role=dialog]',d)).focus({preventScroll:true});
+    return true;
+  }
+  function closeDialog() {
+    if (!active) return;
+    const d = active;
+    const fallback = d.dataset.return;
+    if (fallback) { location.assign(fallback); return; }
+    d.hidden = true; active = null;
+    for (const el of inerted) el.inert = false;
+    inerted = [];
+    for (const i of all('[data-typed-confirm]', d)) i.value = '';
+    for (const i of all('[data-ack]', d)) i.checked = false;
+    syncDialog(d);
+    if (trigger?.isConnected && !trigger.disabled) trigger.focus({preventScroll:true});
+    trigger = null;
+  }
+  const live = document.createElement('div');
+  live.id='gfm-toast'; live.className='gfm-toast'; live.setAttribute('role','status'); live.hidden=true;
+  document.body.append(live);
+  let timer;
+  function toast(msg) {
+    live.hidden=false; live.textContent=msg;
+    clearTimeout(timer); timer=setTimeout(() => { live.hidden=true; live.textContent=''; },4200);
+  }
+  const scope = el => el.closest('[data-sel-scope]') || document;
+  const boxes = root => all('[data-row-check]:not(:disabled)',root).filter(el => !el.closest('[hidden]'));
+  function refreshSelection() {
+    all('[data-count-selected]').forEach(el => { el.textContent=boxes(scope(el)).filter(x=>x.checked).length; });
+    all('[data-select-all], [data-select-invert]').forEach(b => {
+      const items=boxes(scope(b)); b.disabled=!items.length;
+      if(b.hasAttribute('data-select-all')) b.setAttribute('aria-pressed',String(!!items.length&&items.every(x=>x.checked)));
+    });
+    all('[data-row-check]').forEach(c => c.closest('tr')?.classList.toggle('row-selected',c.checked && !c.disabled));
+    document.dispatchEvent(new Event('gfm:selection'));
+  }
+  document.addEventListener('input', e => { if (e.target.closest('[data-gfm-dialog]')) syncDialog(active); });
+  document.addEventListener('change', e => { if (e.target.matches('[data-row-check]')) refreshSelection(); if(e.target.closest('[data-gfm-dialog]')) syncDialog(active); });
+  document.addEventListener('click', e => {
+    const b=e.target.closest('button,a'); if(!b||b.disabled) return;
+    if(active && !active.contains(b)) { e.preventDefault(); return; }
+    if(b.hasAttribute('data-open')) {e.preventDefault();openDialog(b.dataset.open,b);return;}
+    if(b.hasAttribute('data-confirm') && (!active || !valid(active) || active.dataset.blocked==='true')) {e.preventDefault();return;}
+    if(b.matches('[data-select-all],[data-select-invert]')) {
+      e.preventDefault(); const items=boxes(scope(b)), next=!items.every(x=>x.checked);
+      items.forEach(c=>c.checked=b.hasAttribute('data-select-invert')?!c.checked:next);
+      refreshSelection();return;
+    }
+    if(b.hasAttribute('data-sim')) {e.preventDefault();toast(b.dataset.sim || '仅为原型演示，未执行真实操作。');}
+    if(b.hasAttribute('data-close')) {e.preventDefault();closeDialog();return;}
+    if(b.hasAttribute('data-next')) {e.preventDefault();location.assign(b.dataset.next);}
+  });
+  document.addEventListener('keydown',e=>{
+    if(!active) {
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f') {const f=q('.search input:not(:disabled)');if(f){e.preventDefault();f.focus();}}
+      return;
+    }
+    if(e.key==='Escape'){e.preventDefault();closeDialog();return;}
+    if(e.key!=='Tab')return;
+    const f=candidates(active);
+    if(!f.length){e.preventDefault();return;}
+    const n=f.indexOf(document.activeElement);
+    if(n<0 || (e.shiftKey ? n===0 : n===f.length-1)){e.preventDefault();(e.shiftKey?f.at(-1):f[0]).focus();}
+  });
+  document.addEventListener('focusin',e=>{if(active&&!active.contains(e.target))(candidates(active)[0]||q('[role=dialog]',active)).focus();});
+  for(const el of all('.tablewrap,.log,.oplist')) {
+    if(!el.hasAttribute('tabindex')) el.tabIndex=0;
+    if(!el.hasAttribute('aria-label')) el.setAttribute('aria-label',el.matches('.log')?'可滚动日志':el.matches('.oplist')?'可滚动历史记录':'可滚动表格');
+  }
+  for (const el of all('.tbtn')) {el.disabled=true;el.title='原型不控制系统窗口';}
+  window.gfm={openDialog, closeDialog, toast, refreshSelection};
+  window.gfmToast=toast;
+  refreshSelection();
+  const initial=dialogs.find(d=>d.hasAttribute('data-initial-dialog'));
+  if(initial) openDialog(initial);
+})();
+</script>
+
+<script>
+(() => {
+const $=id=>document.getElementById(id);
+$('batch-example').addEventListener('change',e=>{
+ const lost=e.target.value==='lost';$('batch-lost').hidden=!lost;$('batch-rejected').hidden=lost;
+ $('batch-stop').textContent=lost?'结果未知 1':'已拒绝 1';$('batch-stop').className=lost?'badge b-warn':'badge b-err';
+ $('batch-observe').disabled=!lost;$('batch-observed').textContent='当前远端观测：未查询';
+});
+$('observe-batch').addEventListener('click',()=>{$('batch-observed').textContent='当前已达期望（未经本次确认，模拟）；第 3 项效果仍为结果未知。';});
+})();
+</script>
+</body>
+</html>
