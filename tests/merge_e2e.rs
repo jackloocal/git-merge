@@ -5,7 +5,10 @@
 use gitflow_manager::app::new_boot_id;
 use gitflow_manager::db::Db;
 use gitflow_manager::git::{self, GitRunner};
-use gitflow_manager::merge::{Baseline, BatchCandidate, BatchEngine, BatchSpec, MergeEngine, MergeRequest};
+use gitflow_manager::merge::{
+    Baseline, BatchCandidate, BatchEngine, BatchSpec, LocalApplyMode, MergeEngine, MergeRequest,
+    PushRequest, PushStatus, ZERO_OID,
+};
 use gitflow_manager::process::{RunSpec, STD_TIMEOUT_LOCAL};
 use gitflow_manager::service;
 use std::ffi::OsString;
@@ -29,7 +32,7 @@ impl Drop for TempRoot {
 
 fn now_nanos() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos()).unwrap_or(0)
+        .map(|d| d.as_nanos()).unwrap_or(0)      
 }
 
 // ---- 应用自有临时仓库的裸运行（仅测试夹具，不涉及用户仓库） ----
@@ -674,4 +677,129 @@ fn local_branch_named_origin_main_distinct_from_remote_origin_main() {
         .expect("remote refs/remotes/origin/main resolves separately from local origin/main");
     assert_eq!(res_remote.result_oid, develop_oid);
     assert_eq!(res_remote.form.as_str(), "SourceContained");
+}
+
+#[test]
+fn execute_merge_updates_unchecked_out_target_and_pushes_to_remote() {
+    let f = setup("exec-unchecked-push", false);
+    let develop_oid = user_ref(&f, "refs/heads/develop").unwrap();
+    let old_main_oid = user_ref(&f, "refs/heads/main").unwrap();
+    assert_ne!(develop_oid, old_main_oid);
+
+    // 切到 develop，使 main 处于未检出状态
+    checked_git(&f, &["checkout", "-q", "develop"], &f.work);
+
+    let runner = GitRunner::detect(f.git_exe.clone()).unwrap();
+    let engine = engine_for(&f, &runner);
+    let req = make_req(&f, "develop", "main", Baseline::Remote, false);
+    let exec_res = engine.execute_merge(&req, &AtomicBool::new(false)).expect("execute_merge");
+    assert_eq!(exec_res.local_mode, Some(LocalApplyMode::UpdateRef));
+    assert_eq!(exec_res.prepared.result_oid, develop_oid);
+    assert_eq!(user_ref(&f, "refs/heads/main").as_deref(), Some(develop_oid.as_str()));
+    // 推送前裸远端仍保持旧值
+    assert_eq!(user_ref_of(&f, &f.remote, "refs/heads/main").as_deref(), Some(old_main_oid.as_str()));
+
+    let (phase, _eff, local_out, _clean, _) = tx_row(&f, &exec_res.prepared.tx_id);
+    assert_eq!(phase, "Closed");
+    assert_eq!(local_out, "Applied");
+
+    let push_req = PushRequest {
+        tx_id: exec_res.prepared.tx_id.clone(),
+        project_id: f.project_id,
+        project_name: "work".into(),
+        repo_key: repo_key_of(&f),
+        worktree: f.work.clone(),
+        target: "main".into(),
+        remote_name: "origin".into(),
+        result_oid: exec_res.prepared.result_oid.clone(),
+        result_ref: exec_res.prepared.result_ref.clone(),
+        expected_old: exec_res.prepared.remote_expected_old.clone().unwrap_or_else(|| ZERO_OID.into()),
+        boot_id: f.boot_id.clone(),
+    };
+    let push_res = engine.push_prepared(&push_req, &AtomicBool::new(false)).expect("push_prepared");
+    assert_eq!(push_res.status, PushStatus::Pushed);
+    assert_eq!(user_ref_of(&f, &f.remote, "refs/heads/main").as_deref(), Some(develop_oid.as_str()));
+
+    let (p_phase, p_eff, _p_local, _p_clean, _) = tx_row(&f, &push_res.tx_id);
+    assert_eq!(p_phase, "Closed");
+    assert_eq!(p_eff, "AckAccepted");
+}
+
+#[test]
+fn execute_merge_updates_checked_out_clean_target_working_tree() {
+    let f = setup("exec-checked-clean", false);
+    let develop_oid = user_ref(&f, "refs/heads/develop").unwrap();
+    assert!(!f.work.join("feature.txt").exists());
+
+    let runner = GitRunner::detect(f.git_exe.clone()).unwrap();
+    let engine = engine_for(&f, &runner);
+    let req = make_req(&f, "develop", "main", Baseline::Remote, false);
+    let exec_res = engine.execute_merge(&req, &AtomicBool::new(false)).expect("execute_merge");
+
+    assert_eq!(exec_res.local_mode, Some(LocalApplyMode::MergeFfOnly));
+    assert_eq!(user_ref(&f, "refs/heads/main").as_deref(), Some(develop_oid.as_str()));
+    assert_eq!(std::fs::read_to_string(f.work.join("feature.txt")).unwrap(), "feature work\n");
+}
+
+#[test]
+fn execute_merge_blocks_checked_out_dirty_target() {
+    let f = setup("exec-dirty-block", false);
+    let old_main_oid = user_ref(&f, "refs/heads/main").unwrap();
+    std::fs::write(f.work.join("base.txt"), "dirty local edit\n").unwrap();
+
+    let runner = GitRunner::detect(f.git_exe.clone()).unwrap();
+    let engine = engine_for(&f, &runner);
+    let req = make_req(&f, "develop", "main", Baseline::Remote, false);
+    let err = engine.execute_merge(&req, &AtomicBool::new(false)).unwrap_err();
+    assert!(err.to_string().contains("E_WORKTREE_DIRTY"), "got {err}");
+    assert_eq!(user_ref(&f, "refs/heads/main").as_deref(), Some(old_main_oid.as_str()));
+    assert_eq!(std::fs::read_to_string(f.work.join("base.txt")).unwrap(), "dirty local edit\n");
+}
+
+#[test]
+fn execute_merge_and_push_succeeds_and_handles_up_to_date() {
+    let f = setup("exec-merge-push", false);
+    let develop_oid = user_ref(&f, "refs/heads/develop").unwrap();
+
+    let runner = GitRunner::detect(f.git_exe.clone()).unwrap();
+    let engine = engine_for(&f, &runner);
+    let req = make_req(&f, "develop", "main", Baseline::Remote, false);
+
+    let res1 = engine.execute_merge_and_push(&req, &AtomicBool::new(false)).expect("first merge+push");
+    assert!(res1.push_error.is_none(), "unexpected push_error: {:?}", res1.push_error);
+    assert_eq!(res1.pushed.as_ref().map(|p| p.status), Some(PushStatus::Pushed));
+    assert_eq!(user_ref(&f, "refs/heads/main").as_deref(), Some(develop_oid.as_str()));
+    assert_eq!(user_ref_of(&f, &f.remote, "refs/heads/main").as_deref(), Some(develop_oid.as_str()));
+
+    let res2 = engine.execute_merge_and_push(&req, &AtomicBool::new(false)).expect("second merge+push");
+    assert!(res2.push_error.is_none(), "unexpected push_error: {:?}", res2.push_error);
+    assert_eq!(res2.prepared.form.as_str(), "SourceContained");
+    assert_eq!(res2.local_mode, Some(LocalApplyMode::AlreadyUpToDate));
+    assert_eq!(res2.pushed.as_ref().map(|p| p.status), Some(PushStatus::UpToDate));
+}
+
+#[test]
+fn execute_merge_with_progress_emits_ordered_steps() {
+    let f = setup("exec-progress", false);
+    let runner = GitRunner::detect(f.git_exe.clone()).unwrap();
+    let engine = engine_for(&f, &runner);
+    let req = make_req(&f, "develop", "main", Baseline::Remote, false);
+
+    let events = std::sync::Mutex::new(Vec::<(u8, u8, String, String)>::new());
+    let res = engine
+        .execute_merge_with_progress(&req, &AtomicBool::new(false), &|p| {
+            events.lock().unwrap().push((p.step, p.total, p.stage, p.log_line));
+        })
+        .expect("execute_merge_with_progress");
+    assert_eq!(res.local_mode, Some(LocalApplyMode::MergeFfOnly));
+
+    let list = events.lock().unwrap();
+    assert!(!list.is_empty(), "expected progress events");
+    assert!(list.iter().all(|(_, total, _, _)| *total == 5), "events={list:?}");
+    let steps: Vec<u8> = list.iter().map(|(s, _, _, _)| *s).collect();
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]), "non-monotonic steps: {steps:?}");
+    for expected_step in 1..=5u8 {
+        assert!(steps.contains(&expected_step), "missing step {expected_step} in {steps:?}");
+    }
+    assert!(list.iter().all(|(_, _, _, line)| !line.trim().is_empty()));
 }

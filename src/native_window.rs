@@ -1,4 +1,5 @@
 //! Win32 integration for the Slint host window. Keep the OS frame and own the folder dialog.
+use crate::diag;
 use crate::error::{GfmError, Result};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::{WinitWindowAccessor, winit::window::Theme};
@@ -13,9 +14,135 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HRESULT, PCWSTR, w};
 
-pub(crate) fn select_backend() -> std::result::Result<(), slint::PlatformError> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RendererPreference {
+    Auto,
+    FemtoVG,
+    Software,
+}
+
+impl RendererPreference {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "femtovg" | "gl" => Some(Self::FemtoVG),
+            "software" | "sw" => Some(Self::Software),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::FemtoVG => "femtovg",
+            Self::Software => "software",
+        }
+    }
+
+    pub fn from_ui_index(idx: i32) -> Self {
+        match idx {
+            1 => Self::FemtoVG,
+            2 => Self::Software,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn to_ui_index(self) -> i32 {
+        match self {
+            Self::Auto => 0,
+            Self::FemtoVG => 1,
+            Self::Software => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectedRenderer {
+    FemtoVG,
+    Software,
+}
+
+impl SelectedRenderer {
+    pub fn as_slint_name(self) -> &'static str {
+        match self {
+            Self::FemtoVG => "femtovg",
+            Self::Software => "software",
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::FemtoVG => "硬件渲染 (femtovg)",
+            Self::Software => "软件渲染 (software)",
+        }
+    }
+}
+
+pub fn resolve_renderer(
+    cli_or_env: Option<RendererPreference>,
+    slint_backend_env: Option<&str>,
+    db_pref: Option<RendererPreference>,
+    is_rdp: bool,
+    gpu_adapters: &[String],
+    has_pending_ui_init: bool,
+) -> (RendererPreference, SelectedRenderer, &'static str) {
+    let slint_pref = slint_backend_env.and_then(|v| {
+        let low = v.trim().to_ascii_lowercase();
+        if low.contains("software") || low == "sw" || low.ends_with("-sw") {
+            Some(RendererPreference::Software)
+        } else if low.contains("femtovg") || low == "gl" || low.ends_with("-gl") {
+            Some(RendererPreference::FemtoVG)
+        } else {
+            None
+        }
+    });
+
+    let effective_pref = cli_or_env
+        .or(slint_pref)
+        .or(db_pref)
+        .unwrap_or(RendererPreference::Auto);
+
+    match effective_pref {
+        RendererPreference::FemtoVG => {
+            (effective_pref, SelectedRenderer::FemtoVG, "由命令行/环境/设置指定硬件渲染 (femtovg)")
+        }
+        RendererPreference::Software => {
+            (effective_pref, SelectedRenderer::Software, "由命令行/环境/设置指定软件渲染 (software)")
+        }
+        RendererPreference::Auto => {
+            if is_rdp {
+                (
+                    RendererPreference::Auto,
+                    SelectedRenderer::Software,
+                    "检测到远程桌面会话 (RDP)，自动使用软件渲染",
+                )
+            } else if diag::is_software_display_adapter(gpu_adapters) {
+                (
+                    RendererPreference::Auto,
+                    SelectedRenderer::Software,
+                    "检测到基础/软件显示适配器，自动使用软件渲染",
+                )
+            } else if has_pending_ui_init {
+                (
+                    RendererPreference::Auto,
+                    SelectedRenderer::Software,
+                    "上次硬件渲染初始化未完成（可能发生显卡/OpenGL 崩溃），本次自动回退软件渲染",
+                )
+            } else {
+                (
+                    RendererPreference::Auto,
+                    SelectedRenderer::FemtoVG,
+                    "自动选择硬件渲染 (femtovg)",
+                )
+            }
+        }
+    }
+}
+
+pub(crate) fn select_backend(renderer: SelectedRenderer) -> std::result::Result<(), slint::PlatformError> {
     slint::BackendSelector::new()
         .backend_name("winit".into())
+        .renderer_name(renderer.as_slint_name().into())
         .with_winit_window_attributes_hook(|attrs| {
             if high_contrast() { attrs } else { attrs.with_theme(Some(Theme::Dark)) }
         })
@@ -29,14 +156,14 @@ fn hwnd(window: &impl HasWindowHandle) -> Option<HWND> {
     }
 }
 
-pub(crate) async fn apply_caption_colors(window: &slint::Window) {
+pub(crate) async fn apply_caption_colors(window: &slint::Window) -> bool {
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute,
     };
 
-    let Ok(native) = window.winit_window().await else { return };
-    if high_contrast() { return }
-    let Some(hwnd) = hwnd(native.as_ref()) else { return };
+    let Ok(native) = window.winit_window().await else { return false };
+    if high_contrast() { return true }
+    let Some(hwnd) = hwnd(native.as_ref()) else { return true };
     // COLORREF is 0x00BBGGRR. Track Theme.bg-layer and Theme.t1 in ui/app.slint.
     let bg = 0x0025_201D_u32;
     let fg = 0x00F1_ECE9_u32;
@@ -47,6 +174,7 @@ pub(crate) async fn apply_caption_colors(window: &slint::Window) {
             let _ = DwmSetWindowAttribute(hwnd.0, DWMWA_TEXT_COLOR as u32, (&fg as *const u32).cast(), size);
         }
     }
+    true
 }
 
 fn high_contrast() -> bool {
@@ -103,5 +231,81 @@ pub(crate) fn choose_folder(window: &slint::Window, purpose: FolderPurpose) -> R
         CoTaskMemFree(Some(path.0.cast()));
         let decoded = decoded.map_err(|_| GfmError::Config("无法读取所选文件夹路径".into()))?;
         Ok(Some(decoded))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_renderer_preferences_and_ui_indices() {
+        assert_eq!(RendererPreference::parse("AUTO"), Some(RendererPreference::Auto));
+        assert_eq!(RendererPreference::parse(" femtovg "), Some(RendererPreference::FemtoVG));
+        assert_eq!(RendererPreference::parse("gl"), Some(RendererPreference::FemtoVG));
+        assert_eq!(RendererPreference::parse("software"), Some(RendererPreference::Software));
+        assert_eq!(RendererPreference::parse("sw"), Some(RendererPreference::Software));
+        assert_eq!(RendererPreference::parse("vulkan"), None);
+
+        for (idx, pref) in [
+            (0, RendererPreference::Auto),
+            (1, RendererPreference::FemtoVG),
+            (2, RendererPreference::Software),
+        ] {
+            assert_eq!(RendererPreference::from_ui_index(idx), pref);
+            assert_eq!(pref.to_ui_index(), idx);
+        }
+    }
+
+    #[test]
+    fn resolves_renderer_precedence_and_auto_fallbacks() {
+        let hw = vec!["AMD Radeon RX 7800 XT (primary)".to_string()];
+        let sw = vec!["Microsoft Basic Display Driver (primary)".to_string()];
+
+        // CLI / 环境变量优先级最高
+        let (p, s, _) = resolve_renderer(
+            Some(RendererPreference::Software),
+            Some("winit-femtovg"),
+            Some(RendererPreference::FemtoVG),
+            false,
+            &hw,
+            false,
+        );
+        assert_eq!((p, s), (RendererPreference::Software, SelectedRenderer::Software));
+
+        // SLINT_BACKEND 次之
+        let (p, s, _) = resolve_renderer(
+            None,
+            Some("winit-software"),
+            Some(RendererPreference::FemtoVG),
+            false,
+            &hw,
+            false,
+        );
+        assert_eq!((p, s), (RendererPreference::Software, SelectedRenderer::Software));
+
+        // DB 设置再次之
+        let (p, s, _) = resolve_renderer(
+            None,
+            None,
+            Some(RendererPreference::FemtoVG),
+            true,
+            &sw,
+            true,
+        );
+        assert_eq!((p, s), (RendererPreference::FemtoVG, SelectedRenderer::FemtoVG));
+
+        // Auto 模式下依次判定 RDP / 基础显卡 / 上次未完成标记 / 默认硬件
+        let (_, s_rdp, _) = resolve_renderer(None, None, None, true, &hw, false);
+        assert_eq!(s_rdp, SelectedRenderer::Software);
+
+        let (_, s_basic, _) = resolve_renderer(None, None, None, false, &sw, false);
+        assert_eq!(s_basic, SelectedRenderer::Software);
+
+        let (_, s_pending, _) = resolve_renderer(None, None, None, false, &hw, true);
+        assert_eq!(s_pending, SelectedRenderer::Software);
+
+        let (p_hw, s_hw, _) = resolve_renderer(None, None, None, false, &hw, false);
+        assert_eq!((p_hw, s_hw), (RendererPreference::Auto, SelectedRenderer::FemtoVG));
     }
 }

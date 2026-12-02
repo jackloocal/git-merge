@@ -36,8 +36,39 @@ impl Db {
                 "数据库 schema 版本 {}，期望 {}（版本不匹配时不得写入）", version, SCHEMA_VERSION
             )));
         }
+        Self::sync_current_views(&conn)?;
         Self::verify_pragmas(&conn)?;
         Ok(Self { write: Mutex::new(conn) })
+    }
+
+    fn sync_current_views(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "DROP VIEW IF EXISTS v_current_effect_attempt;
+             CREATE VIEW v_current_effect_attempt AS
+             SELECT a.id, a.tx_id, a.kind, a.boot_id, t.phase, t.batch_id
+             FROM attempts a
+             JOIN transactions t ON t.id = a.tx_id AND t.attempt_no = a.attempt_no
+             JOIN projects p ON p.id = t.project_id AND p.identity_generation = t.project_identity_generation
+             JOIN v_project_write_gate g ON g.project_id = p.id AND g.write_eligible = 1
+             JOIN meta b ON b.key = 'boot_id' AND b.value = a.boot_id
+             WHERE a.intent_committed_at IS NOT NULL
+               AND a.project_id = t.project_id AND a.repo_key = t.repo_key AND a.repo_key = p.repo_key
+               AND a.worktree_key IS t.worktree_key
+               AND (a.worktree_key IS NULL OR EXISTS (SELECT 1 FROM worktrees w
+                    WHERE w.worktree_key = a.worktree_key AND w.repo_key = a.repo_key
+                      AND w.state IN ('observed', 'owned')))
+               AND ((t.kind = 'merge' AND a.kind IN ('push', 'local_apply'))
+                    OR t.kind = a.kind AND a.kind IN ('delete_local', 'delete_remote'))
+               AND t.remote_effect NOT IN ('AckRejected', 'Unknown')
+               AND (a.kind <> 'push' OR t.remote_effect = 'NotDispatched')
+               AND (t.batch_id IS NOT NULL OR t.kind <> 'merge' OR a.kind <> 'local_apply'
+                    OR t.remote_effect IN ('AckAccepted', 'NotDispatched'))
+               AND (t.batch_id IS NULL OR EXISTS (SELECT 1 FROM v_batch_next_effect n
+                    WHERE n.batch_id = t.batch_id AND n.tx_id = t.id AND n.commit_boot_id = a.boot_id
+                      AND ((n.mode = 'Push' AND a.kind IN ('push', 'delete_remote'))
+                           OR (n.mode = 'Local' AND a.kind IN ('local_apply', 'delete_local')))));",
+        )?;
+        Ok(())
     }
 
     /// 打开只读连接（备份/诊断用），不执行任何写 PRAGMA。

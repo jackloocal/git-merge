@@ -5,9 +5,9 @@
 use crate::db::{now_secs, Db};
 use crate::error::{GfmError, GitCmdError, Result};
 use crate::git::{is_full_branch_ref, is_oid, GitRunner};
-use crate::model::TxPhase;
+use crate::model::{CleanupState, LocalOutcome, RemoteEffect, RemoteObservation, TxPhase};
 use crate::porcelain::endpoint_hash;
-use crate::process::{self, RunSpec, STD_TIMEOUT_FETCH, STD_TIMEOUT_LSREMOTE, STD_TIMEOUT_LOCAL, STD_TIMEOUT_MERGE};
+use crate::process::{self, RunSpec, STD_TIMEOUT_FETCH, STD_TIMEOUT_LSREMOTE, STD_TIMEOUT_LOCAL, STD_TIMEOUT_MERGE, STD_TIMEOUT_PUSH};
 use rusqlite::OptionalExtension;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -66,6 +66,76 @@ pub struct MergeResult {
     pub manual_apply_hint: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalApplyMode {
+    AlreadyUpToDate,
+    UpdateRef,
+    MergeFfOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushStatus {
+    Pushed,
+    UpToDate,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushRequest {
+    pub tx_id: String,
+    pub project_id: i64,
+    pub project_name: String,
+    pub repo_key: String,
+    pub worktree: PathBuf,
+    pub target: String,
+    pub remote_name: String,
+    pub result_oid: String,
+    pub result_ref: String,
+    pub expected_old: String,
+    pub boot_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushResult {
+    pub tx_id: String,
+    pub status: PushStatus,
+    pub remote_ref: String,
+    pub result_oid: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExecuteMergeResult {
+    pub prepared: MergeResult,
+    pub local_mode: Option<LocalApplyMode>,
+    pub pushed: Option<PushResult>,
+    pub push_error: Option<String>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MergeProgress {
+    pub step: u8,
+    pub total: u8,
+    pub stage: String,
+    pub log_line: String,
+}
+
+fn emit_progress(
+    on_progress: &(dyn Fn(MergeProgress) + Sync),
+    step: u8,
+    total: u8,
+    stage: &str,
+    log_line: impl Into<String>,
+) {
+    let raw = log_line.into();
+    on_progress(MergeProgress {
+        step,
+        total,
+        stage: stage.to_string(),
+        log_line: crate::error::redact(&raw),
+    });
+}
+
 pub struct MergeEngine<'a> {
     pub db: &'a Db,
     pub git: &'a GitRunner,
@@ -75,11 +145,28 @@ pub struct MergeEngine<'a> {
 impl<'a> MergeEngine<'a> {
     /// 单项目合并准备全流程。所有阶段迁移都过 TxEngine::advance（DDL + 应用层双重复核）。
     pub fn prepare_merge(&self, req: &MergeRequest, cancel: &AtomicBool) -> Result<MergeResult> {
+        self.prepare_merge_internal(req, cancel, 4, &|_| {})
+    }
+
+    fn prepare_merge_internal(
+        &self,
+        req: &MergeRequest,
+        cancel: &AtomicBool,
+        total_steps: u8,
+        on_progress: &(dyn Fn(MergeProgress) + Sync),
+    ) -> Result<MergeResult> {
         if req.source == req.target { return Err(GfmError::RepoState { code: "E_SAME_BRANCH", detail: "源与目标为同一分支".into() }); }
         if !is_full_branch_ref(&format!("refs/heads/{}", req.source))
             || !is_full_branch_ref(&format!("refs/heads/{}", req.target)) {
             return Err(GfmError::RepoState { code: "E_REF_INVALID", detail: "分支名非法".into() });
         }
+        emit_progress(
+            on_progress,
+            1,
+            total_steps,
+            "正在校验仓库身份与工作区状态…",
+            format!("开始校验仓库身份：{} ({} → {})", req.project_name, req.source, req.target),
+        );
         let seq = TX_SEQ.fetch_add(1, Ordering::Relaxed);
         let tx_id = format!("tx-{}-{}-{seq}", now_secs(), std::process::id() % 100000);
         // 身份复核在事务创建之前：repo_key 不匹配时连事务行都不建（FK/谱系双重保护）。
@@ -90,7 +177,7 @@ impl<'a> MergeEngine<'a> {
         }
         let op_id = self.open_operation(req, &tx_id)?;
         let engine = crate::tx::TxEngine { db: self.db, git: self.git };
-        let result = self.run_prepare(req, &tx_id, op_id, &engine, cancel);
+        let result = self.run_prepare(req, &tx_id, op_id, &engine, cancel, total_steps, on_progress);
         match &result {
             Ok(r) if r.conflicts.is_empty() => {
                 let _ = self.close_operation(op_id, "success", None, None, &format!(
@@ -108,9 +195,212 @@ impl<'a> MergeEngine<'a> {
         result
     }
 
+    /// 实际执行合并：Fetch → 快照 → 计算 + 私有锚点 → 安全落地到本地目标分支。
+    pub fn execute_merge(&self, req: &MergeRequest, cancel: &AtomicBool) -> Result<ExecuteMergeResult> {
+        self.execute_merge_with_progress(req, cancel, &|_| {})
+    }
+
+    /// 带实时进度回调的本地合并执行。
+    pub fn execute_merge_with_progress(
+        &self,
+        req: &MergeRequest,
+        cancel: &AtomicBool,
+        on_progress: &(dyn Fn(MergeProgress) + Sync),
+    ) -> Result<ExecuteMergeResult> {
+        self.execute_merge_internal(req, cancel, 5, on_progress)
+    }
+
+    fn execute_merge_internal(
+        &self,
+        req: &MergeRequest,
+        cancel: &AtomicBool,
+        total_steps: u8,
+        on_progress: &(dyn Fn(MergeProgress) + Sync),
+    ) -> Result<ExecuteMergeResult> {
+        let mut exec_req = req.clone();
+        exec_req.stop_at_effect_ready = true;
+        let prep = self.prepare_merge_internal(&exec_req, cancel, total_steps, on_progress)?;
+        if !prep.conflicts.is_empty() {
+            return Ok(ExecuteMergeResult {
+                prepared: prep,
+                local_mode: None,
+                pushed: None,
+                push_error: None,
+                summary: "合并存在冲突，未更新本地分支".into(),
+            });
+        }
+        emit_progress(
+            on_progress,
+            5,
+            total_steps,
+            "正在安全更新本地目标分支…",
+            format!("准备安全落地到本地分支 {}", req.target),
+        );
+        let mode = self.apply_local_merge(&exec_req, &prep, cancel)?;
+        let summary = match mode {
+            LocalApplyMode::AlreadyUpToDate => format!("本地 {} 已是最新，无需改动", req.target),
+            LocalApplyMode::UpdateRef => format!("已将 {} 合并并更新到本地 {}（目标分支未检出，安全引用更新）", req.source, req.target),
+            LocalApplyMode::MergeFfOnly => format!("已将 {} 合并到本地 {} 并同步更新工作区", req.source, req.target),
+        };
+        emit_progress(
+            on_progress,
+            5,
+            total_steps,
+            "本地分支已更新",
+            format!("本地落地完成：{summary}"),
+        );
+        Ok(ExecuteMergeResult {
+            prepared: prep,
+            local_mode: Some(mode),
+            pushed: None,
+            push_error: None,
+            summary,
+        })
+    }
+
+    /// 一键合并并推送：先完成本地合并落地，再向远端执行非强制推送。
+    /// 若本地已成功落地但推送失败，会保留本地结果并在 push_error 中说明原因。
+    pub fn execute_merge_and_push(&self, req: &MergeRequest, cancel: &AtomicBool) -> Result<ExecuteMergeResult> {
+        self.execute_merge_and_push_with_progress(req, cancel, &|_| {})
+    }
+
+    /// 带实时进度回调的一键合并并推送。
+    pub fn execute_merge_and_push_with_progress(
+        &self,
+        req: &MergeRequest,
+        cancel: &AtomicBool,
+        on_progress: &(dyn Fn(MergeProgress) + Sync),
+    ) -> Result<ExecuteMergeResult> {
+        let mut res = self.execute_merge_internal(req, cancel, 6, on_progress)?;
+        if !res.prepared.conflicts.is_empty() || res.local_mode.is_none() {
+            return Ok(res);
+        }
+        emit_progress(
+            on_progress,
+            6,
+            6,
+            "正在推送到远端仓库…",
+            format!("开始推送 {} 到远端 {}…", req.target, req.remote_name),
+        );
+        let push_req = PushRequest {
+            tx_id: res.prepared.tx_id.clone(),
+            project_id: req.project_id,
+            project_name: req.project_name.clone(),
+            repo_key: req.repo_key.clone(),
+            worktree: req.worktree.clone(),
+            target: req.target.clone(),
+            remote_name: req.remote_name.clone(),
+            result_oid: res.prepared.result_oid.clone(),
+            result_ref: res.prepared.result_ref.clone(),
+            expected_old: res.prepared.remote_expected_old.clone().unwrap_or_else(|| ZERO_OID.to_string()),
+            boot_id: req.boot_id.clone(),
+        };
+        match self.push_prepared_internal(&push_req, cancel, 6, 6, on_progress) {
+            Ok(pr) => {
+                let verb = match pr.status {
+                    PushStatus::Pushed => format!("已合并到 {} 并推送到 {}", req.target, pr.remote_ref),
+                    PushStatus::UpToDate => format!("已合并到 {}（远端 {} 已是最新）", req.target, pr.remote_ref),
+                };
+                res.pushed = Some(pr);
+                res.summary = verb;
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                emit_progress(
+                    on_progress,
+                    6,
+                    6,
+                    "本地已合并，推送远端失败",
+                    format!("推送远端失败：{msg}"),
+                );
+                res.summary = format!("本地已合并到 {}，但推送远端失败：{msg}", req.target);
+                res.push_error = Some(msg);
+            }
+        }
+        Ok(res)
+    }
+
+    /// 实际推送到远端（非强制 `--porcelain`）：校验仓库身份与推送端点，写入持久审计事务。
+    pub fn push_prepared(&self, ctx: &PushRequest, cancel: &AtomicBool) -> Result<PushResult> {
+        self.push_prepared_with_progress(ctx, cancel, &|_| {})
+    }
+
+    /// 带实时进度回调的推送已合并结果。
+    pub fn push_prepared_with_progress(
+        &self,
+        ctx: &PushRequest,
+        cancel: &AtomicBool,
+        on_progress: &(dyn Fn(MergeProgress) + Sync),
+    ) -> Result<PushResult> {
+        self.push_prepared_internal(ctx, cancel, 1, 2, on_progress)
+    }
+
+    fn push_prepared_internal(
+        &self,
+        ctx: &PushRequest,
+        cancel: &AtomicBool,
+        step_start: u8,
+        total_steps: u8,
+        on_progress: &(dyn Fn(MergeProgress) + Sync),
+    ) -> Result<PushResult> {
+        let target_full = format!("refs/heads/{}", ctx.target);
+        if !is_oid(&ctx.result_oid) || !is_full_branch_ref(&target_full) {
+            return Err(GfmError::RepoState { code: "E_REF_INVALID", detail: "推送参数或分支引用非法".into() });
+        }
+        if total_steps <= 2 {
+            emit_progress(
+                on_progress,
+                step_start,
+                total_steps,
+                "正在校验仓库身份与推送端点…",
+                format!("校验仓库身份与远端 {} 推送端点…", ctx.remote_name),
+            );
+        }
+        let ident = crate::identity::resolve_identity(self.git, &ctx.worktree)?;
+        if ident.repo_key() != ctx.repo_key {
+            return Err(GfmError::RepoState {
+                code: "E_IDENTITY_CHANGED",
+                detail: "仓库身份与登记不一致；请重新绑定后再推送".into(),
+            });
+        }
+        let endpoint = self.resolve_push_endpoint(&ctx.worktree, &ctx.remote_name)?;
+        let ep_hash = crate::porcelain::endpoint_hash_read(&endpoint)?;
+
+        let seq = TX_SEQ.fetch_add(1, Ordering::Relaxed);
+        let push_tx_id = format!("tx-{}-{}-{seq}", now_secs(), std::process::id() % 100000);
+        let op_id = self.open_operation_kind(
+            ctx.project_id,
+            &ctx.project_name,
+            &ctx.repo_key,
+            "push",
+            &target_full,
+            &target_full,
+            &ctx.remote_name,
+            &push_tx_id,
+        )?;
+        let engine = crate::tx::TxEngine { db: self.db, git: self.git };
+        let push_step = total_steps.min(step_start.saturating_add(1)).max(step_start);
+        let res = self.run_push_tx(
+            ctx, &push_tx_id, op_id, &target_full, &endpoint, &ep_hash, &engine, cancel,
+            push_step, total_steps, on_progress,
+        );
+        match &res {
+            Ok(pr) => {
+                let _ = self.close_operation(op_id, "success", None, None, &pr.summary);
+            }
+            Err(e) => {
+                let (status, code) = Self::classify_failure(e);
+                let _ = self.close_operation(op_id, status, Some(code), Some(&e.to_string()), "");
+            }
+        }
+        res
+    }
+
     fn run_prepare(
         &self, req: &MergeRequest, tx_id: &str, op_id: i64,
         engine: &crate::tx::TxEngine<'_>, cancel: &AtomicBool,
+        total_steps: u8,
+        on_progress: &(dyn Fn(MergeProgress) + Sync),
     ) -> Result<MergeResult> {
         // Created 事务先落盘（任何写入之前）。
         engine.create_tx(tx_id, req.project_id, &req.project_name, &req.repo_key, 1,
@@ -155,10 +445,24 @@ impl<'a> MergeEngine<'a> {
         })?;
         self.append_log(op_id, &format!("[check] identity=match clean={clean} occupied={} local_target={local_target:?}\n",
             occupied > 0))?;
+        emit_progress(
+            on_progress,
+            1,
+            total_steps,
+            "仓库身份核验通过",
+            format!("身份核验通过 · 工作区干净={clean} · 目标分支被占用={}", occupied > 0),
+        );
         engine.advance(tx_id, TxPhase::Fetching, "merge", None)?;
 
         // ---- Fetching：冻结读端点 → 受限 Fetch → 私有快照 ----
         let endpoint = self.resolve_fetch_endpoint(req)?;
+        emit_progress(
+            on_progress,
+            2,
+            total_steps,
+            "正在 Fetch 远端分支快照…",
+            format!("正在从 {} 获取远端快照（{}）…", req.remote_name, endpoint),
+        );
         let fetch_args: Vec<OsString> = [
             "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
             "--refmap=", "--atomic", "--no-auto-maintenance", "--no-prune", "--no-prune-tags",
@@ -166,19 +470,45 @@ impl<'a> MergeEngine<'a> {
             &format!("refs/heads/*:{snap_prefix}/*"),
         ].iter().map(OsString::from).collect();
         let fetch_out = self.git.run(&fetch_args, Some(&req.worktree), false, STD_TIMEOUT_FETCH, Some(cancel))?;
+        let fetch_stderr = String::from_utf8_lossy(&fetch_out.stderr).to_string();
         self.append_log(op_id, &format!("[fetch] exit={:?} truncated={} stdout={}\n",
-            fetch_out.code, fetch_out.truncated,
-            String::from_utf8_lossy(&fetch_out.stderr)))?;
+            fetch_out.code, fetch_out.truncated, fetch_stderr))?;
         let fetch_ok = fetch_out.code == Some(0) && !fetch_out.truncated && !fetch_out.timed_out && !fetch_out.cancelled;
         if !fetch_ok {
+            let reason = if fetch_out.cancelled {
+                "Fetch 已取消".to_string()
+            } else if fetch_out.timed_out {
+                "Fetch 超时".to_string()
+            } else {
+                let err_line = fetch_stderr.trim();
+                if err_line.is_empty() {
+                    format!("Fetch 失败（退出码 {:?}）", fetch_out.code)
+                } else {
+                    format!("Fetch 失败（退出码 {:?}）：{}", fetch_out.code, err_line)
+                }
+            };
+            emit_progress(on_progress, 2, total_steps, "Fetch 失败", reason);
             self.stop_and_cleanup(tx_id, &snap_prefix, &req.worktree, engine, "fetch 失败或被取消；未进入计算")?;
             return Err(GfmError::GitCmd {
                 cmd: "fetch".into(),
-                kind: GitCmdError::Exited(fetch_out.code.unwrap_or(-1)),
+                kind: if fetch_out.cancelled {
+                    GitCmdError::Cancelled
+                } else if fetch_out.timed_out {
+                    GitCmdError::Timeout
+                } else {
+                    GitCmdError::Exited(fetch_out.code.unwrap_or(-1))
+                },
             });
         }
         let snap = self.read_snapshot(&snap_prefix, req)?;
         self.append_log(op_id, &format!("[snapshot] {} heads\n", snap.len()))?;
+        emit_progress(
+            on_progress,
+            3,
+            total_steps,
+            "正在校验基线并计算合并树…",
+            format!("Fetch 完成（{} 个远端分支），正在校验基线并计算合并…", snap.len()),
+        );
 
         // ---- Computing：基线与源合法性（docs/03 §5） ----
         engine.advance(tx_id, TxPhase::Computing, "merge", None)?;
@@ -268,6 +598,18 @@ impl<'a> MergeEngine<'a> {
         } else {
             (MergeForm::TrueMerge, String::new())
         };
+        emit_progress(
+            on_progress,
+            3,
+            total_steps,
+            "正在计算合并树…",
+            format!(
+                "合并形态：{} · 源={} · 基线={}",
+                form.as_str(),
+                &s_oid[..s_oid.len().min(7)],
+                &b_oid[..b_oid.len().min(7)]
+            ),
+        );
 
         let mut conflicts: Vec<String> = Vec::new();
         if form == MergeForm::TrueMerge {
@@ -280,6 +622,13 @@ impl<'a> MergeEngine<'a> {
             if !conflict_list.is_empty() {
                 // 冲突不是结果：不锚定、不进 ResultReady。
                 conflicts = conflict_list;
+                emit_progress(
+                    on_progress,
+                    3,
+                    total_steps,
+                    "合并存在冲突",
+                    format!("检测到 {} 个冲突文件：{}", conflicts.len(), conflicts.join(", ")),
+                );
                 self.stop_and_cleanup_conflict(tx_id, &snap_prefix, &req.worktree, engine, op_id, &conflicts)?;
                 return Ok(MergeResult {
                     tx_id: tx_id.to_string(), op_id, form, result_oid: String::new(),
@@ -292,6 +641,13 @@ impl<'a> MergeEngine<'a> {
 
         // ---- 锚定：不存在旧值的 CAS 创建私有结果引用，随后核验 ----
         let result_ref = format!("refs/gfm/result/{tx_id}");
+        emit_progress(
+            on_progress,
+            4,
+            total_steps,
+            "正在锚定私有结果引用并清理快照…",
+            format!("锚定结果 {} 到 {}", &result_oid[..result_oid.len().min(7)], result_ref),
+        );
         let anchor_args: Vec<OsString> = [
             "update-ref", "--no-deref", &result_ref, &result_oid, ZERO_OID,
         ].iter().map(OsString::from).collect();
@@ -355,14 +711,37 @@ impl<'a> MergeEngine<'a> {
     // ---------- 私有辅助 ----------
 
     fn open_operation(&self, req: &MergeRequest, tx_id: &str) -> Result<i64> {
+        self.open_operation_kind(
+            req.project_id,
+            &req.project_name,
+            &req.repo_key,
+            "merge",
+            &format!("refs/heads/{}", req.source),
+            &format!("refs/heads/{}", req.target),
+            &req.remote_name,
+            tx_id,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_operation_kind(
+        &self,
+        project_id: i64,
+        project_name: &str,
+        repo_key: &str,
+        op_type: &str,
+        source_ref: &str,
+        target_ref: &str,
+        remote_name: &str,
+        tx_id: &str,
+    ) -> Result<i64> {
         self.db.write(|c| {
             c.execute(
                 "INSERT INTO operations(project_id,project_name,repo_key,op_type,source_ref,target_ref,
                    remote_name,status,tx_id,started_at)
-                 VALUES (?1,?2,?3,'merge',?4,?5,?6,'running',?7,?8)",
-                rusqlite::params![req.project_id, req.project_name, req.repo_key,
-                    format!("refs/heads/{}", req.source), format!("refs/heads/{}", req.target),
-                    req.remote_name, tx_id, now_secs()],
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,'running',?8,?9)",
+                rusqlite::params![project_id, project_name, repo_key, op_type,
+                    source_ref, target_ref, remote_name, tx_id, now_secs()],
             )?;
             Ok(c.last_insert_rowid())
         })
@@ -596,17 +975,30 @@ impl<'a> MergeEngine<'a> {
         Ok((tree.clone(), conflicts))
     }
 
+    fn read_git_user(&self, worktree: &Path) -> (String, String) {
+        let read_key = |key: &str| -> Option<String> {
+            let args: Vec<OsString> = ["config", "--get", key].iter().map(OsString::from).collect();
+            let out = self.git.run(&args, Some(worktree), true, STD_TIMEOUT_LOCAL, None).ok()?;
+            if out.code != Some(0) || out.truncated { return None; }
+            let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if val.is_empty() { None } else { Some(val) }
+        };
+        let name = read_key("user.name").unwrap_or_else(|| COMMIT_ENV_NAME.to_string());
+        let email = read_key("user.email").unwrap_or_else(|| COMMIT_ENV_EMAIL.to_string());
+        (name, email)
+    }
+
     fn commit_tree(&self, req: &MergeRequest, tree: &str, b: &str, s: &str, tx_id: &str, cancel: &AtomicBool) -> Result<String> {
-        let msg = format!("Merge refs/heads/{} into refs/heads/{} (GitFlow Manager {tx_id})",
-            req.source, req.target);
+        let msg = format!("Merge branch '{}' into {}", req.source, req.target);
         let args: Vec<OsString> = [
             "commit-tree", tree, "-p", b, "-p", s, "-m", &msg,
         ].iter().map(OsString::from).collect();
+        let (author_name, author_email) = self.read_git_user(&req.worktree);
         let env = vec![
-            (OsString::from("GIT_AUTHOR_NAME"), OsString::from(COMMIT_ENV_NAME)),
-            (OsString::from("GIT_AUTHOR_EMAIL"), OsString::from(COMMIT_ENV_EMAIL)),
-            (OsString::from("GIT_COMMITTER_NAME"), OsString::from(COMMIT_ENV_NAME)),
-            (OsString::from("GIT_COMMITTER_EMAIL"), OsString::from(COMMIT_ENV_EMAIL)),
+            (OsString::from("GIT_AUTHOR_NAME"), OsString::from(&author_name)),
+            (OsString::from("GIT_AUTHOR_EMAIL"), OsString::from(&author_email)),
+            (OsString::from("GIT_COMMITTER_NAME"), OsString::from(&author_name)),
+            (OsString::from("GIT_COMMITTER_EMAIL"), OsString::from(&author_email)),
         ];
         let mut full = crate::git::base_args(false);
         full.extend_from_slice(&args);
@@ -622,7 +1014,454 @@ impl<'a> MergeEngine<'a> {
         if !is_oid(&oid) {
             return Err(GfmError::RepoState { code: "E_ENGINE_OUTPUT", detail: "commit-tree 输出非法".into() });
         }
+        let _ = tx_id;
         Ok(oid)
+    }
+
+    fn apply_local_merge(&self, req: &MergeRequest, prep: &MergeResult, cancel: &AtomicBool) -> Result<LocalApplyMode> {
+        let ident = crate::identity::resolve_identity(self.git, &req.worktree)?;
+        if ident.repo_key() != req.repo_key {
+            return Err(GfmError::RepoState {
+                code: "E_IDENTITY_CHANGED",
+                detail: "仓库身份与登记不一致；请重新绑定后再合并".into(),
+            });
+        }
+        let target_full = format!("refs/heads/{}", req.target);
+        let current_local = self.read_local_ref(req, &target_full)?;
+        let expected_old = current_local.clone().unwrap_or_else(|| ZERO_OID.to_string());
+        let occupied = crate::identity::worktree_occupancy(self.git, &req.worktree, &target_full)?;
+
+        let engine = crate::tx::TxEngine { db: self.db, git: self.git };
+        let intent = crate::tx::WriteIntent {
+            tx_id: prep.tx_id.clone(),
+            kind: "local_apply",
+            project_id: req.project_id,
+            project_name: req.project_name.clone(),
+            repo_key: req.repo_key.clone(),
+            boot_id: req.boot_id.clone(),
+            full_ref: target_full.clone(),
+            expected_old: expected_old.clone(),
+            intended_new: Some(prep.result_oid.clone()),
+            endpoint_hash: None,
+            remote_name: None,
+            result_ref: Some(prep.result_ref.clone()),
+        };
+        let attempt_id = engine.commit_intent(&intent)?;
+        engine.insert_preflight(
+            &attempt_id,
+            &[
+                ("git_env", true),
+                ("repo_identity", true),
+                ("strict_clean", true),
+                ("worktree_occupancy", true),
+                ("capability", true),
+            ],
+        )?;
+
+        let settle_pending = |reason: &str| -> Result<()> {
+            engine.local_pending(&attempt_id, reason)?;
+            engine.advance(&prep.tx_id, TxPhase::Recording, "merge", None)?;
+            engine.advance(&prep.tx_id, TxPhase::Cleaning, "merge", None)?;
+            engine.cleanup(&prep.tx_id, CleanupState::Retained)?;
+            engine.advance(&prep.tx_id, TxPhase::Closed, "merge", None)?;
+            Ok(())
+        };
+
+        let mode = if current_local.as_deref() == Some(prep.result_oid.as_str()) {
+            engine.mark_launched(&attempt_id)?;
+            LocalApplyMode::AlreadyUpToDate
+        } else if occupied.is_empty() {
+            if let Some(old) = &current_local {
+                let ahead = self.rev_count(req, &format!("{}..{old}", prep.result_oid))?;
+                if ahead > 0 {
+                    settle_pending("local target diverged")?;
+                    return Err(GfmError::RepoState {
+                        code: "E_LOCAL_DIVERGED",
+                        detail: format!("本地分支 {} 存在未合入的提交，拒绝覆盖（结果已锚定到 {}）", req.target, prep.result_ref),
+                    });
+                }
+            }
+            engine.mark_launched(&attempt_id)?;
+            let cas_args = crate::tx::TxEngine::local_cas_args(&target_full, &prep.result_oid, &expected_old)?;
+            let out = self.git.run(&cas_args, Some(&req.worktree), false, STD_TIMEOUT_LOCAL, Some(cancel))?;
+            let after = self.read_local_ref(req, &target_full)?;
+            if out.code != Some(0) || out.truncated || after.as_deref() != Some(prep.result_oid.as_str()) {
+                let stderr = sanitize_url_creds(&String::from_utf8_lossy(&out.stderr));
+                engine.advance(&prep.tx_id, TxPhase::Recording, "merge", None)?;
+                engine.local_pending(&attempt_id, "update-ref failed")?;
+                engine.advance(&prep.tx_id, TxPhase::Cleaning, "merge", None)?;
+                engine.cleanup(&prep.tx_id, CleanupState::Retained)?;
+                engine.advance(&prep.tx_id, TxPhase::Closed, "merge", None)?;
+                return Err(GfmError::RepoState {
+                    code: "E_LOCAL_APPLY_FAILED",
+                    detail: format!("更新本地分支 {} 失败：{stderr}", req.target),
+                });
+            }
+            LocalApplyMode::UpdateRef
+        } else if occupied.len() == 1 && same_dir(&occupied[0], &req.worktree) {
+            if !crate::identity::is_strict_clean(self.git, &req.worktree).unwrap_or(false) {
+                settle_pending("target checked out with dirty worktree")?;
+                return Err(GfmError::RepoState {
+                    code: "E_WORKTREE_DIRTY",
+                    detail: format!(
+                        "目标分支 {} 当前已检出且工作区有未提交变更，已跳过本地落地（结果已锚定到 {}），请先提交或暂存工作区后再合并",
+                        req.target, prep.result_ref
+                    ),
+                });
+            }
+            engine.mark_launched(&attempt_id)?;
+            let args: Vec<OsString> = ["merge", "--ff-only", &prep.result_oid]
+                .iter().map(OsString::from).collect();
+            let out = self.git.run(&args, Some(&req.worktree), false, STD_TIMEOUT_MERGE, Some(cancel))?;
+            let after = self.read_local_ref(req, &target_full)?;
+            if out.code != Some(0) || out.truncated || after.as_deref() != Some(prep.result_oid.as_str()) {
+                let stderr = sanitize_url_creds(&String::from_utf8_lossy(&out.stderr));
+                engine.advance(&prep.tx_id, TxPhase::Recording, "merge", None)?;
+                engine.local_pending(&attempt_id, "merge --ff-only failed")?;
+                engine.advance(&prep.tx_id, TxPhase::Cleaning, "merge", None)?;
+                engine.cleanup(&prep.tx_id, CleanupState::Retained)?;
+                engine.advance(&prep.tx_id, TxPhase::Closed, "merge", None)?;
+                return Err(GfmError::RepoState {
+                    code: "E_LOCAL_APPLY_FAILED",
+                    detail: format!("更新当前工作区分支 {} 失败：{stderr}", req.target),
+                });
+            }
+            LocalApplyMode::MergeFfOnly
+        } else {
+            settle_pending("target checked out in another worktree")?;
+            return Err(GfmError::RepoState {
+                code: "E_WORKTREE_OCCUPIED",
+                detail: format!("目标分支 {} 已在其他工作树检出，无法直接更新（结果已锚定到 {}）", req.target, prep.result_ref),
+            });
+        };
+
+        engine.advance(&prep.tx_id, TxPhase::Recording, "merge", None)?;
+        engine.record_outcome(
+            &attempt_id,
+            "local_applied",
+            RemoteEffect::NotDispatched,
+            RemoteObservation::NotChecked,
+            LocalOutcome::Applied,
+            CleanupState::Retained,
+            serde_json::json!({"mode": format!("{mode:?}")}),
+        )?;
+        engine.advance(&prep.tx_id, TxPhase::Cleaning, "merge", None)?;
+        engine.cleanup(&prep.tx_id, CleanupState::Retained)?;
+        engine.advance(&prep.tx_id, TxPhase::Closed, "merge", None)?;
+        self.append_log(prep.op_id, &format!("[local-apply] mode={mode:?} target={target_full} oid={}\n", prep.result_oid))?;
+        Ok(mode)
+    }
+
+    fn resolve_push_endpoint(&self, worktree: &Path, remote_name: &str) -> Result<String> {
+        if remote_name.is_empty() || remote_name.contains(char::is_whitespace) {
+            return Err(GfmError::GitEnv("remote 名称无效，拒绝推送".into()));
+        }
+        let args: Vec<OsString> = ["config", "--list", "--null", "--show-origin"]
+            .iter().map(OsString::from).collect();
+        let out = self.git.run(&args, Some(worktree), true, STD_TIMEOUT_LOCAL, None)?;
+        if out.code != Some(0) || out.truncated {
+            return Err(GfmError::GitEnv("无法读取有效远端配置".into()));
+        }
+        let mut push_urls: Vec<String> = Vec::new();
+        let mut fetch_urls: Vec<String> = Vec::new();
+        let mut push_rewrites: Vec<(String, String)> = Vec::new();
+        let mut instead_rewrites: Vec<(String, String)> = Vec::new();
+        let url_key = format!("remote.{remote_name}.url").to_ascii_lowercase();
+        let push_key = format!("remote.{remote_name}.pushurl").to_ascii_lowercase();
+
+        for record in out.stdout.split(|b| *b == 0) {
+            if record.is_empty() { continue; }
+            let text = String::from_utf8_lossy(record);
+            let Some((key_orig, value)) = text.split_once('\n') else { continue };
+            let key_l = key_orig.to_ascii_lowercase();
+            let val = value.trim().to_string();
+            if key_l == push_key {
+                push_urls.push(val);
+            } else if key_l == url_key {
+                fetch_urls.push(val);
+            } else if key_l.starts_with("url.") && key_l.ends_with(".pushinsteadof") {
+                let target = key_orig["url.".len()..key_orig.len() - ".pushinsteadof".len()].to_string();
+                push_rewrites.push((val, target));
+            } else if key_l.starts_with("url.") && key_l.ends_with(".insteadof") {
+                let target = key_orig["url.".len()..key_orig.len() - ".insteadof".len()].to_string();
+                instead_rewrites.push((val, target));
+            }
+        }
+        let raw_list = if !push_urls.is_empty() { push_urls } else { fetch_urls };
+        let unique: std::collections::HashSet<_> = raw_list.iter().collect();
+        if unique.len() != 1 {
+            return Err(GfmError::GitEnv(format!(
+                "remote {remote_name} 的推送地址不唯一（{} 个候选），拒绝推送",
+                raw_list.len()
+            )));
+        }
+        let raw = raw_list[0].clone();
+        let apply_rewrite = |url: &str, rules: &[(String, String)]| -> Result<Option<String>> {
+            let mut best: Option<(&String, &String)> = None;
+            for (prefix, target) in rules {
+                if url.starts_with(prefix.as_str()) {
+                    match best {
+                        Some((p, _)) if p.len() > prefix.len() => {}
+                        Some((p, t)) if p.len() == prefix.len() && (p != prefix || t != target) => {
+                            return Err(GfmError::GitEnv("推送 URL 重写规则存在歧义，拒绝推送".into()));
+                        }
+                        _ => best = Some((prefix, target)),
+                    }
+                }
+            }
+            Ok(best.map(|(prefix, target)| format!("{target}{}", &url[prefix.len()..])))
+        };
+        let endpoint = if let Some(rewritten) = apply_rewrite(&raw, &push_rewrites)? {
+            rewritten
+        } else if let Some(rewritten) = apply_rewrite(&raw, &instead_rewrites)? {
+            rewritten
+        } else {
+            raw
+        };
+        if endpoint.is_empty()
+            || endpoint.contains(char::is_whitespace)
+            || endpoint.starts_with("ext::")
+        {
+            return Err(GfmError::GitEnv("推送端点无效或不受支持（禁止 ext:: / 含空白地址）".into()));
+        }
+        Ok(endpoint)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_push_tx(
+        &self,
+        ctx: &PushRequest,
+        push_tx_id: &str,
+        op_id: i64,
+        target_full: &str,
+        endpoint: &str,
+        ep_hash: &str,
+        engine: &crate::tx::TxEngine<'_>,
+        cancel: &AtomicBool,
+        push_step: u8,
+        total_steps: u8,
+        on_progress: &(dyn Fn(MergeProgress) + Sync),
+    ) -> Result<PushResult> {
+        let generation: i64 = self.db.write(|c| {
+            Ok(c.query_row(
+                "SELECT identity_generation FROM projects WHERE id=?1",
+                rusqlite::params![ctx.project_id],
+                |r| r.get(0),
+            ).unwrap_or(1))
+        })?;
+        engine.create_tx(
+            push_tx_id,
+            ctx.project_id,
+            &ctx.project_name,
+            &ctx.repo_key,
+            generation,
+            "merge",
+            target_full,
+            target_full,
+            None,
+            Baseline::Remote.as_str(),
+        )?;
+        engine.advance(push_tx_id, TxPhase::Checking, "merge", None)?;
+        engine.advance(push_tx_id, TxPhase::Fetching, "merge", None)?;
+        engine.advance(push_tx_id, TxPhase::Computing, "merge", None)?;
+        self.db.write(|c| {
+            c.execute(
+                "UPDATE transactions SET result_oid=?2, result_ref=NULL, remote_expected_old=?3,
+                   remote_endpoint_hash=?4, remote_name=?5, detail_json=?6, updated_at=?7 WHERE id=?1",
+                rusqlite::params![
+                    push_tx_id,
+                    ctx.result_oid,
+                    ctx.expected_old,
+                    ep_hash,
+                    ctx.remote_name,
+                    serde_json::json!({
+                        "kind": "push",
+                        "source_tx": ctx.tx_id,
+                        "result_ref": ctx.result_ref,
+                    }).to_string(),
+                    now_secs(),
+                ],
+            )?;
+            Ok(())
+        })?;
+        engine.advance(push_tx_id, TxPhase::ResultReady, "merge", None)?;
+        engine.advance(push_tx_id, TxPhase::EffectReady, "merge", None)?;
+
+        let intent = crate::tx::WriteIntent {
+            tx_id: push_tx_id.to_string(),
+            kind: "push",
+            project_id: ctx.project_id,
+            project_name: ctx.project_name.clone(),
+            repo_key: ctx.repo_key.clone(),
+            boot_id: ctx.boot_id.clone(),
+            full_ref: target_full.to_string(),
+            expected_old: ctx.expected_old.clone(),
+            intended_new: Some(ctx.result_oid.clone()),
+            endpoint_hash: Some(ep_hash.to_string()),
+            remote_name: Some(ctx.remote_name.clone()),
+            result_ref: Some(ctx.result_ref.clone()),
+        };
+        let attempt_id = engine.commit_intent(&intent)?;
+        engine.insert_preflight(
+            &attempt_id,
+            &[
+                ("git_env", true),
+                ("repo_identity", true),
+                ("strict_clean", true),
+                ("worktree_occupancy", true),
+                ("capability", true),
+                ("endpoint_gate", true),
+            ],
+        )?;
+        engine.mark_launched(&attempt_id)?;
+        emit_progress(
+            on_progress,
+            push_step,
+            total_steps,
+            "正在执行 git push --porcelain…",
+            format!("执行 git push --porcelain 到 {endpoint} ({target_full})…"),
+        );
+
+        let push_args = crate::tx::TxEngine::push_args(endpoint, &ctx.result_oid, target_full)?;
+        let out = self.git.run(&push_args, Some(&ctx.worktree), false, STD_TIMEOUT_PUSH, Some(cancel))?;
+        let stderr_clean = sanitize_url_creds(&String::from_utf8_lossy(&out.stderr));
+        let stdout_str = String::from_utf8_lossy(&out.stdout).to_string();
+        self.append_log(op_id, &format!("[push] exit={:?} truncated={} stdout={stdout_str}\nstderr={stderr_clean}\n",
+            out.code, out.truncated))?;
+
+        engine.advance(push_tx_id, TxPhase::Recording, "merge", None)?;
+
+        let lines = crate::porcelain::parse_porcelain(&stdout_str, 2 * 1024 * 1024).unwrap_or_default();
+        let matched: Vec<_> = lines.iter()
+            .filter(|l| {
+                l.local_ref == target_full
+                    || l.remote_ref == target_full
+                    || l.summary == target_full
+                    || l.summary.starts_with(&format!("{target_full}\t"))
+                    || l.summary.starts_with(&format!("{target_full} "))
+                    || l.summary.contains(target_full)
+            })
+            .collect();
+
+        if out.code == Some(0) && !out.truncated && !out.timed_out && !out.cancelled && matched.len() == 1 {
+            let line = matched[0];
+            match line.kind {
+                crate::porcelain::PorcelainKind::UpToDate => {
+                    engine.record_outcome(
+                        &attempt_id,
+                        "no_dispatch",
+                        RemoteEffect::NotDispatched,
+                        RemoteObservation::EqualDesired,
+                        LocalOutcome::NotRequested,
+                        CleanupState::Retained,
+                        serde_json::json!({"reason": "remote already up to date"}),
+                    )?;
+                    self.update_remote_tracking_ref(&ctx.worktree, &ctx.remote_name, &ctx.target, &ctx.result_oid);
+                    engine.advance(push_tx_id, TxPhase::Cleaning, "merge", None)?;
+                    engine.cleanup(push_tx_id, CleanupState::Retained)?;
+                    engine.advance(push_tx_id, TxPhase::Closed, "merge", None)?;
+                    emit_progress(
+                        on_progress,
+                        push_step,
+                        total_steps,
+                        "远端已是最新",
+                        format!("远端 {}/{} 已是最新，无需推送", ctx.remote_name, ctx.target),
+                    );
+                    return Ok(PushResult {
+                        tx_id: push_tx_id.to_string(),
+                        status: PushStatus::UpToDate,
+                        remote_ref: format!("{}/{}", ctx.remote_name, ctx.target),
+                        result_oid: ctx.result_oid.clone(),
+                        summary: format!("远端 {}/{} 已是最新，无需推送", ctx.remote_name, ctx.target),
+                    });
+                }
+                crate::porcelain::PorcelainKind::FastForward | crate::porcelain::PorcelainKind::Created => {
+                    engine.record_push_porcelain_observation(
+                        &attempt_id,
+                        &ctx.remote_name,
+                        target_full,
+                        ep_hash,
+                        &out.stdout,
+                        true,
+                    )?;
+                    engine.record_outcome(
+                        &attempt_id,
+                        "porcelain_accepted",
+                        RemoteEffect::AckAccepted,
+                        RemoteObservation::EqualDesired,
+                        LocalOutcome::NotRequested,
+                        CleanupState::Retained,
+                        serde_json::json!({"summary": line.summary}),
+                    )?;
+                    self.update_remote_tracking_ref(&ctx.worktree, &ctx.remote_name, &ctx.target, &ctx.result_oid);
+                    engine.advance(push_tx_id, TxPhase::Cleaning, "merge", None)?;
+                    engine.cleanup(push_tx_id, CleanupState::Retained)?;
+                    engine.advance(push_tx_id, TxPhase::Closed, "merge", None)?;
+                    emit_progress(
+                        on_progress,
+                        push_step,
+                        total_steps,
+                        "推送远端成功",
+                        format!("已成功推送到远端 {}/{} ({})", ctx.remote_name, ctx.target, line.summary),
+                    );
+                    return Ok(PushResult {
+                        tx_id: push_tx_id.to_string(),
+                        status: PushStatus::Pushed,
+                        remote_ref: format!("{}/{}", ctx.remote_name, ctx.target),
+                        result_oid: ctx.result_oid.clone(),
+                        summary: format!("已推送到远端 {}/{}", ctx.remote_name, ctx.target),
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        let server_rejected = matched.len() == 1
+            && matched[0].kind == crate::porcelain::PorcelainKind::Rejected
+            && matched[0].reject_source == Some(crate::porcelain::RejectSource::Server);
+        let reason_text = if !stderr_clean.trim().is_empty() {
+            stderr_clean.trim().to_string()
+        } else if matched.len() == 1 && !matched[0].summary.is_empty() {
+            matched[0].summary.clone()
+        } else if out.timed_out {
+            "推送超时".to_string()
+        } else if out.cancelled {
+            "推送已取消".to_string()
+        } else {
+            format!("git push 退出码 {:?}", out.code)
+        };
+
+        if server_rejected {
+            engine.record_push_porcelain_observation(
+                &attempt_id,
+                &ctx.remote_name,
+                target_full,
+                ep_hash,
+                &out.stdout,
+                false,
+            )?;
+            engine.record_outcome(
+                &attempt_id,
+                "porcelain_rejected",
+                RemoteEffect::AckRejected,
+                RemoteObservation::NotChecked,
+                LocalOutcome::NotRequested,
+                CleanupState::Retained,
+                serde_json::json!({"reason": reason_text}),
+            )?;
+        } else {
+            engine.unknown(&attempt_id, &reason_text)?;
+        }
+        engine.advance(push_tx_id, TxPhase::NeedsReview, "merge", None)?;
+        Err(GfmError::GitEnv(format!("推送远端失败：{reason_text}")))
+    }
+
+    fn update_remote_tracking_ref(&self, worktree: &Path, remote_name: &str, target: &str, oid: &str) {
+        if remote_name.is_empty() || !is_oid(oid) { return; }
+        let remote_ref = format!("refs/remotes/{remote_name}/{target}");
+        let args: Vec<OsString> = ["update-ref", "--no-deref", &remote_ref, oid]
+            .iter().map(OsString::from).collect();
+        let _ = self.git.run(&args, Some(worktree), false, STD_TIMEOUT_LOCAL, None);
     }
 
     fn delete_snapshot_refs(&self, snap_prefix: &str, req: &MergeRequest) -> Result<()> {
@@ -1075,4 +1914,31 @@ mod tests {
         assert_eq!(Baseline::Remote.as_str(), "RemoteBaseline");
         assert_eq!(MergeForm::TrueMerge.as_str(), "TrueMerge");
     }
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => a.to_string_lossy().replace('/', "\\").eq_ignore_ascii_case(&b.to_string_lossy().replace('/', "\\")),
+    }
+}
+
+fn sanitize_url_creds(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("://") {
+        out.push_str(&rest[..pos + 3]);
+        let after = &rest[pos + 3..];
+        let end = after.find(|c: char| c.is_whitespace() || c == '/' || c == '"' || c == '\'').unwrap_or(after.len());
+        let auth = &after[..end];
+        if let Some(at) = auth.rfind('@') {
+            out.push_str("***@");
+            out.push_str(&auth[at + 1..]);
+        } else {
+            out.push_str(auth);
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
 }

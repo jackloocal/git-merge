@@ -1045,7 +1045,7 @@ WHERE a.intent_committed_at IS NOT NULL
   AND t.remote_effect NOT IN ('AckRejected', 'Unknown')
   AND (a.kind <> 'push' OR t.remote_effect = 'NotDispatched')
   AND (t.batch_id IS NOT NULL OR t.kind <> 'merge' OR a.kind <> 'local_apply'
-       OR (t.remote_effect = 'AckAccepted' OR (t.remote_effect = 'NotDispatched' AND t.baseline_kind = 'LocalBaseline')))
+       OR t.remote_effect IN ('AckAccepted', 'NotDispatched'))
   AND (t.batch_id IS NULL OR EXISTS (SELECT 1 FROM v_batch_next_effect n
        WHERE n.batch_id = t.batch_id AND n.tx_id = t.id AND n.commit_boot_id = a.boot_id
          AND ((n.mode = 'Push' AND a.kind IN ('push', 'delete_remote'))

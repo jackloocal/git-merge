@@ -259,6 +259,114 @@ component Chip inherits Rectangle {
     }
 }
 
+component MergeRunningBanner inherits Rectangle {
+    in property <int> step: 0;
+    in property <int> total: 0;
+    in property <string> stage: "";
+    callback cancel-clicked();
+
+    border-radius: 8px;
+    background: Theme.bg-app;
+    border-width: 1px;
+    border-color: rgba(76, 141, 255, 0.55);
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout { alignment: center; Badge { text: "执行中"; tone: "info"; } }
+            Text {
+                text: root.stage == "" ? "正在执行合并任务…" : root.stage;
+                color: Theme.t1;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if (root.total > 0) : Text {
+                text: "步骤 " + root.step + "/" + root.total;
+                color: Theme.info-fg;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            GButton {
+                text: "取消";
+                kind: "ghost";
+                clicked => { root.cancel-clicked(); }
+            }
+        }
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.stroke-sub;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                height: parent.height;
+                border-radius: 3px;
+                background: Theme.acc;
+                width: root.total > 0
+                    ? parent.width * max(0.08, min(1.0, root.step / root.total))
+                    : parent.width * 0.15;
+            }
+        }
+    }
+}
+
+component MergeExecLogBox inherits Rectangle {
+    in property <string> log-text: "";
+    in property <bool> running: false;
+    in property <bool> result-visible: false;
+    in property <bool> result-ok: true;
+    in property <length> box-height: 160px;
+
+    border-radius: 8px;
+    background: Theme.bg-log;
+    border-width: 1px;
+    border-color: Theme.stroke-sub;
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            Text {
+                text: "执行日志";
+                color: Theme.t2;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Badge {
+                text: root.running ? "运行中" : (!root.result-visible ? "记录" : (root.result-ok ? "成功" : "失败"));
+                tone: root.running ? "info" : (!root.result-visible ? "mut" : (root.result-ok ? "ok" : "err"));
+            }
+        }
+        Rectangle { height: 1px; background: Theme.stroke-sub; }
+        log-sv := ScrollView {
+            height: root.box-height;
+            viewport-width: log-sv.visible-width;
+            VerticalLayout {
+                padding: 10px;
+                Text {
+                    text: root.log-text == "" ? "等待执行日志…" : root.log-text;
+                    color: Theme.t2;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
 component GCheckBox inherits Rectangle {
     in-out property <bool> checked: false;
     in property <string> label: "";
@@ -635,6 +743,10 @@ export component AppWindow inherits Window {
 
     // 表单输入 & 筛选
     in-out property <string> input-git-path: "";
+    in-out property <int> input-renderer-mode: 0; // 0=自动, 1=femtovg, 2=software
+    in property <string> app-data-dir: "";
+    in property <string> app-logs-dir: "";
+    in property <string> app-renderer-active: "";
     in property <bool> folder-picker-open: false;
     in-out property <string> input-delete-confirm: "";
     in-out property <string> project-search: "";
@@ -692,7 +804,12 @@ export component AppWindow inherits Window {
     in property <bool> batch-can-freeze: false;
     in property <bool> batch-can-commit: false;
 
-    // 合并结果
+    // 合并结果与实时进度
+    in property <bool> merge-running: false;
+    in property <int> merge-progress-step: 0;
+    in property <int> merge-progress-total: 0;
+    in property <string> merge-progress-stage: "";
+    in property <string> merge-exec-log: "";
     in property <bool> result-visible: false;
     in property <string> result-title: "";
     in property <string> result-attribution: "";
@@ -703,8 +820,12 @@ export component AppWindow inherits Window {
     in property <string> result-conflicts: "";
     in property <bool> result-ok: true;
 
-    // 远端写入门禁提示
+    // 远端写入门禁提示 & 合并结果操作状态
     in property <string> remote-gate-note: "";
+    in property <bool> can-push-result: false;
+    in property <string> quick-source-label: "develop";
+    in property <string> quick-target-label: "master";
+    in property <string> quick-mode-hint: "远端源 · origin/develop → origin/master（先 Fetch 再合并）";
 
     callback navigate(Page);
     callback detect-git();
@@ -727,13 +848,16 @@ export component AppWindow inherits Window {
     callback batch-source-chosen(int);
     callback batch-target-chosen(int);
     callback start-merge();
+    callback start-merge-and-push();
     callback start-quick-merge();
+    callback start-quick-merge-and-push();
     callback push-result();
     callback start-batch-prepare();
     callback batch-freeze();
     callback batch-commit();
     callback toggle-batch(int);
     callback save-settings();
+    callback open-logs-dir();
     callback cancel-op();
     callback page-refresh();
     callback filter-changed();
@@ -1637,7 +1761,7 @@ export component AppWindow inherits Window {
                                         width: 110px; alignment: center; spacing: 4px;
                                         HorizontalLayout { alignment: center; Icon { name: "merge"; size: 18px; tint: Theme.pur; } }
                                         HorizontalLayout { alignment: center; Rectangle { width: 64px; height: 2px; border-radius: 1px; background: @linear-gradient(90deg, Theme.pur 0%, Theme.acc 100%); } }
-                                        Text { text: "隔离准备"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
+                                        Text { text: "合并落地"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
                                     }
                                     // 目标分支蓝边节点
                                     Rectangle {
@@ -1666,17 +1790,17 @@ export component AppWindow inherits Window {
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                 }
-                                KVRow { label: "本地目标"; value: "普通仓库无外部排他证明；结果只写 refs/gfm/result/<tx>，绝不自动修改本地分支"; value-color: Theme.t2; }
-                                KVRow { label: "远端目标"; value: root.remote-gate-note == "" ? "远端写门禁未启用；准备后可查看结果与手动应用命令" : root.remote-gate-note; value-color: Theme.warn-fg; }
+                                KVRow { label: "本地目标"; value: "先在内存完成 Fetch + merge-tree 计算并锚定私有引用，再安全更新本地目标分支（目标分支已检出时要求工作区干净）"; value-color: Theme.t2; }
+                                KVRow { label: "远端目标"; value: root.remote-gate-note == "" ? "支持非强制推送到远端（--porcelain）；可选「执行合并」「合并并推送」或合并后单独「推送远端」" : root.remote-gate-note; value-color: Theme.info-fg; }
                             }
                         }
 
-                        // 下方左右双栏：合并选项 + 预检与冻结计划
+                        // 下方左右双栏：合并选项 + 合并执行与结果
                         HorizontalLayout {
                             spacing: 16px;
                             alignment: stretch;
 
-                            // 左栏：合并选项与三条硬约束
+                            // 左栏：合并选项与三条保护约束
                             Card {
                                 horizontal-stretch: 1;
                                 VerticalLayout {
@@ -1694,7 +1818,7 @@ export component AppWindow inherits Window {
                                                 toggled(v) => { root.merge-remote-baseline = v; root.merge-mode-changed(); }
                                             }
                                             GCheckBox {
-                                                label: "允许无 upstream 的本地源（显式确认以本地源参与准备）";
+                                                label: "允许无 upstream 的本地源（显式确认以本地源参与合并）";
                                                 checked: root.merge-local-source;
                                                 toggled(v) => { root.merge-local-source = v; root.merge-mode-changed(); }
                                             }
@@ -1706,45 +1830,52 @@ export component AppWindow inherits Window {
                                         VerticalLayout {
                                             padding: 10px; spacing: 3px;
                                             Text { text: "每次合并先 Fetch"; color: Theme.t1; font-size: 12px; font-weight: 600; }
-                                            Text { text: "即使源已被包含也要 Fetch。失败即阻断，不用缓存代替；只写私有快照 refs/gfm/snap/<tx>/remote/*。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                            Text { text: "即使源已被包含也要 Fetch。失败即阻断，不用缓存代替；先写私有快照 refs/gfm/snap/<tx>/remote/*。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
                                         }
                                     }
                                     Rectangle {
                                         border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
                                         VerticalLayout {
                                             padding: 10px; spacing: 3px;
-                                            Text { text: "只准备，不改用户工作区"; color: Theme.t1; font-size: 12px; font-weight: 600; }
-                                            Text { text: "全程使用 git merge-tree 内存树合并 + commit-tree，不触碰工作区或暂存区。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                            Text { text: "安全落地本地分支"; color: Theme.t1; font-size: 12px; font-weight: 600; }
+                                            Text { text: "先用 git merge-tree 隔离计算结果并锚定，再按目标分支是否检出安全更新分支与工作区；有未提交变更时拒绝覆盖。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
                                         }
                                     }
                                     Rectangle {
                                         border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
                                         VerticalLayout {
                                             padding: 10px; spacing: 3px;
-                                            Text { text: "本地待应用"; color: Theme.t1; font-size: 12px; font-weight: 600; }
-                                            Text { text: "普通仓库不自动移动本地分支；准备完成后给出校验与手动应用命令。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                            Text { text: "安全推送远端"; color: Theme.t1; font-size: 12px; font-weight: 600; }
+                                            Text { text: "采用非强制 git push --porcelain，绝不使用 --force；支持合并后单独推送或一键「合并并推送」。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
                                         }
                                     }
                                 }
                             }
 
-                            // 右栏：预检与冻结计划 + 合并结果
+                            // 右栏：合并执行与结果
                             Card {
                                 horizontal-stretch: 1;
                                 VerticalLayout {
                                     padding: 16px; spacing: 12px;
                                     HorizontalLayout {
-                                        Text { text: "预检与冻结计划"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
-                                        Badge { text: root.git-ok ? "快速档夹具 · " + root.git-version : "Git 未就绪"; tone: root.git-ok ? "mut" : "warn"; }
+                                        Text { text: "合并执行与结果"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Badge { text: root.git-ok ? "快速档引擎 · " + root.git-version : "Git 未就绪"; tone: root.git-ok ? "mut" : "warn"; }
                                     }
 
-                                    if (!root.result-visible) : Rectangle {
+                                    if (!root.result-visible && !root.merge-running) : Rectangle {
                                         border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: Theme.stroke-sub;
                                         VerticalLayout {
                                             padding: 12px; spacing: 4px;
-                                            Text { text: "等待本次 Fetch 与隔离准备"; color: Theme.t1; font-size: 13px; font-weight: 600; }
-                                            Text { text: "点击下方「准备合并」后，将在当前启动周期复核仓库身份、执行受限 Fetch 并生成私有结果锚点。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                            Text { text: "等待执行合并"; color: Theme.t1; font-size: 13px; font-weight: 600; }
+                                            Text { text: "点击「执行合并」将先 Fetch、计算合并并更新本地目标分支；点击「合并并推送」则同步推送到远端。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
                                         }
+                                    }
+
+                                    if (root.merge-running) : MergeRunningBanner {
+                                        step: root.merge-progress-step;
+                                        total: root.merge-progress-total;
+                                        stage: root.merge-progress-stage;
+                                        cancel-clicked => { root.cancel-op(); }
                                     }
 
                                     if (root.result-visible) : Rectangle {
@@ -1771,9 +1902,18 @@ export component AppWindow inherits Window {
                                     }
 
                                     HorizontalLayout {
-                                        spacing: 10px;
-                                        GButton { text: "准备合并（Fetch + 锚定）"; kind: "pri"; icon: "merge"; enabled: !root.busy && !root.merge-options-loading && root.merge-project-selected-label != "" && root.merge-single-source-index >= 0 && root.merge-single-target-index >= 0; clicked => { root.start-merge(); } }
-                                        GButton { text: "推送远端（门禁阻断）"; enabled: root.result-visible && root.result-ok; clicked => { root.push-result(); } }
+                                        spacing: 8px;
+                                        GButton { text: "执行合并"; icon: "merge"; enabled: !root.busy && !root.merge-options-loading && root.merge-project-selected-label != "" && root.merge-single-source-index >= 0 && root.merge-single-target-index >= 0; clicked => { root.start-merge(); } }
+                                        GButton { text: "合并并推送"; kind: "pri"; icon: "zap"; enabled: !root.busy && !root.merge-options-loading && root.merge-project-selected-label != "" && root.merge-single-source-index >= 0 && root.merge-single-target-index >= 0; clicked => { root.start-merge-and-push(); } }
+                                        GButton { text: "推送远端"; icon: "arrow"; enabled: !root.busy && root.result-visible && root.result-ok && root.can-push-result; clicked => { root.push-result(); } }
+                                    }
+
+                                    if (root.merge-running || root.merge-exec-log != "") : MergeExecLogBox {
+                                        log-text: root.merge-exec-log;
+                                        running: root.merge-running;
+                                        result-visible: root.result-visible;
+                                        result-ok: root.result-ok;
+                                        box-height: 160px;
                                     }
                                     Rectangle { vertical-stretch: 1; }
                                 }
@@ -1802,12 +1942,13 @@ export component AppWindow inherits Window {
                             }
                         }
                         VerticalLayout {
+                        vertical-stretch: 0;
                         spacing: 16px;
 
                         HorizontalLayout {
                             spacing: 10px;
                             Text { text: "快捷合并"; color: Theme.t1; font-size: 20px; font-weight: 600; vertical-alignment: center; }
-                            VerticalLayout { alignment: center; Badge { text: "Develop → Master"; tone: "pur"; } }
+                            VerticalLayout { alignment: center; Badge { text: root.quick-source-label + " → " + root.quick-target-label; tone: "pur"; } }
                             Rectangle { horizontal-stretch: 1; }
                             Text { text: "项目"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
                             ComboSelect {
@@ -1823,6 +1964,7 @@ export component AppWindow inherits Window {
                         Text { text: root.merge-project-selected-label == "" ? "请搜索并选择项目" : "已选项目：" + root.merge-project-selected-label; color: Theme.t3; font-size: 12px; overflow: elide; }
                         Text { text: root.merge-options-status; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
                         Card {
+                            vertical-stretch: 0;
                             VerticalLayout {
                                 padding: 16px; spacing: 14px;
                                 HorizontalLayout {
@@ -1832,37 +1974,47 @@ export component AppWindow inherits Window {
                                         VerticalLayout {
                                             padding: 14px; spacing: 4px;
                                             Text { text: "源分支 / SOURCE"; color: Theme.t3; font-size: 12px; }
-                                            Text { text: "develop"; color: Theme.t1; font-size: 17px; font-weight: 600; }
-                                            Text { text: "远端源 · origin/develop（以本次 Fetch 快照为准）"; color: Theme.t3; font-size: 12px; }
+                                            Text { text: root.quick-source-label; color: Theme.t1; font-size: 17px; font-weight: 600; }
+                                            Text { text: root.quick-mode-hint; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
                                         }
                                     }
                                     VerticalLayout {
                                         width: 110px; alignment: center; spacing: 4px;
                                         HorizontalLayout { alignment: center; Icon { name: "zap"; size: 18px; tint: Theme.pur; } }
                                         HorizontalLayout { alignment: center; Rectangle { width: 64px; height: 2px; border-radius: 1px; background: @linear-gradient(90deg, Theme.pur 0%, Theme.acc 100%); } }
-                                        Text { text: "隔离准备"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
+                                        Text { text: "一键合并"; color: Theme.t3; font-size: 12px; horizontal-alignment: center; }
                                     }
                                     Rectangle {
                                         width: 340px; border-radius: 8px; background: Theme.bg-app; border-width: 1px; border-color: rgba(76, 141, 255, 0.55);
                                         VerticalLayout {
                                             padding: 14px; spacing: 4px;
                                             Text { text: "目标分支 / TARGET"; color: Theme.t3; font-size: 12px; }
-                                            Text { text: "master"; color: Theme.t1; font-size: 17px; font-weight: 600; }
-                                            Text { text: "远端基线 · origin/master（以本次 Fetch 快照为准）"; color: Theme.t3; font-size: 12px; }
+                                            Text { text: root.quick-target-label; color: Theme.t1; font-size: 17px; font-weight: 600; }
+                                            Text { text: "自动匹配 master / main（优先远端快照基线）"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
                                         }
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                 }
                                 HorizontalLayout {
-                                    spacing: 12px;
-                                    GButton { text: "使用 develop → master 准备"; kind: "pri"; icon: "zap"; enabled: !root.busy && !root.merge-options-loading && root.merge-project-selected-label != ""; clicked => { root.start-quick-merge(); } }
-                                    GButton { text: "前往单项目合并自选分支"; kind: "ghost"; clicked => { root.navigate(Page.SingleMerge); } }
+                                    spacing: 10px;
+                                    GButton { text: "一键合并并推送"; kind: "pri"; icon: "zap"; enabled: !root.busy && !root.merge-options-loading && root.merge-project-selected-label != ""; clicked => { root.start-quick-merge-and-push(); } }
+                                    GButton { text: "仅本地合并"; icon: "merge"; enabled: !root.busy && !root.merge-options-loading && root.merge-project-selected-label != ""; clicked => { root.start-quick-merge(); } }
+                                    GButton { text: "推送远端"; icon: "arrow"; enabled: !root.busy && root.result-visible && root.result-ok && root.can-push-result; clicked => { root.push-result(); } }
+                                    GButton { text: "自选分支合并"; kind: "ghost"; clicked => { root.navigate(Page.SingleMerge); } }
                                 }
-                                Callout { tone: "info"; text: "与单项目合并使用同一真实合并引擎与同一安全契约：先 Fetch，再隔离计算，结果锚定到 refs/gfm/result/<tx>。"; }
+                                Callout { tone: "info"; text: "一键完成「Fetch → merge-tree 合并计算 → 安全落地本地分支 → 非强制推送远端」；若未匹配到 develop → master/main 预设，可点击「自选分支合并」任意选择分支。"; }
                             }
                         }
 
+                        if (root.merge-running) : MergeRunningBanner {
+                            step: root.merge-progress-step;
+                            total: root.merge-progress-total;
+                            stage: root.merge-progress-stage;
+                            cancel-clicked => { root.cancel-op(); }
+                        }
+
                         if (root.result-visible) : Card {
+                            vertical-stretch: 0;
                             border-color: root.result-ok ? rgba(63, 185, 80, 0.45) : rgba(255, 138, 122, 0.55);
                             VerticalLayout {
                                 padding: 16px; spacing: 8px;
@@ -1880,6 +2032,14 @@ export component AppWindow inherits Window {
                                     HorizontalLayout { padding: 10px; Text { text: root.result-hint; color: #8fc2ff; wrap: word-wrap; font-size: 12px; } }
                                 }
                             }
+                        }
+
+                        if (root.merge-running || root.merge-exec-log != "") : MergeExecLogBox {
+                            log-text: root.merge-exec-log;
+                            running: root.merge-running;
+                            result-visible: root.result-visible;
+                            result-ok: root.result-ok;
+                            box-height: 160px;
                         }
                         }
                         // 项目下拉覆盖层：与页头组合框右对齐，位于其正下方（面板加宽便于浏览）
@@ -2279,6 +2439,38 @@ export component AppWindow inherits Window {
                             }
                         }
 
+                        // 运行诊断与渲染卡
+                        Card {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: 16px; spacing: 12px;
+                                Text { text: "运行诊断与渲染"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                KVRow { label: "当前渲染器"; value: root.app-renderer-active == "" ? "未初始化" : root.app-renderer-active; }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Text { text: "渲染模式"; color: Theme.t2; font-size: 13px; width: 120px; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        spacing: 8px; horizontal-stretch: 1;
+                                        Chip { text: "自动 (推荐)"; active: root.input-renderer-mode == 0; clicked => { root.input-renderer-mode = 0; } }
+                                        Chip { text: "硬件 (femtovg)"; active: root.input-renderer-mode == 1; clicked => { root.input-renderer-mode = 1; } }
+                                        Chip { text: "软件 (software)"; active: root.input-renderer-mode == 2; clicked => { root.input-renderer-mode = 2; } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                                Text { text: "保存设置后下次启动生效；若显卡驱动不兼容、远程桌面或在其他电脑启动闪退，建议选择「软件 (software)」。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
+                                Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        KVRow { label: "诊断日志目录"; value: root.app-logs-dir == "" ? "%LOCALAPPDATA%\\GitFlowManager\\logs" : root.app-logs-dir; }
+                                    }
+                                    GButton { text: "打开日志目录"; icon: "folder"; clicked => { root.open-logs-dir(); } }
+                                }
+                            }
+                        }
+
                         // 数据与字体许可卡
                         Card {
                             vertical-stretch: 0;
@@ -2286,7 +2478,7 @@ export component AppWindow inherits Window {
                                 padding: 16px; spacing: 12px;
                                 Text { text: "数据存储、安全策略与字体许可"; color: Theme.t1; font-size: 14px; font-weight: 600; }
                                 Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
-                                KVRow { label: "数据目录"; value: "%LOCALAPPDATA%\\GitFlowManager（仅本地卷；UNC/网络盘拒绝；instance.lock 独占防双开）"; }
+                                KVRow { label: "数据目录"; value: root.app-data-dir == "" ? "%LOCALAPPDATA%\\GitFlowManager（仅本地卷；UNC/网络盘拒绝；instance.lock 独占防双开）" : root.app-data-dir; }
                                 KVRow { label: "数据保留策略"; value: "项目移除仅归档不删盘；路径失效记录不自动删除；版本升级不清空已有数据。"; }
                                 // 《MiSans 字体知识产权许可协议》要求：在软件中特别注明使用了 MiSans 字体。
                                 KVRow { label: "界面字体"; value: "MiSans（小米科技有限责任公司）。依据《MiSans 字体知识产权许可协议》嵌入本软件；许可全文见发布包 assets/fonts/LICENSE-MiSans.pdf。"; }

@@ -3,11 +3,12 @@
 //! 任务闭包可捕获 ui weak 直接更新界面；DB 快照读取在 UI 线程内完成。
 
 use crate::db::{now_secs, Db};
-use crate::error::{GfmError, Result};
+use crate::diag;
+use crate::error::{GfmError, Result, redact};
 use crate::git::{self, GitRunner};
-use crate::merge::{Baseline, BatchCandidate, BatchEngine, BatchSpec, MergeEngine, MergeRequest};
+use crate::merge::{Baseline, BatchCandidate, BatchEngine, BatchSpec, ExecuteMergeResult, LocalApplyMode, MergeEngine, MergeProgress, MergeRequest, PushRequest, PushStatus, ZERO_OID};
 use crate::merge_selection::{self, ProjectChoice, Selection};
-use crate::native_window::{self, FolderPurpose};
+use crate::native_window::{self, FolderPurpose, RendererPreference, SelectedRenderer};
 use crate::sched::{Job, JobId, JobOutcome, RepoKey, Scheduler};
 use crate::service;
 use slint::{ComponentHandle, Model, SharedString, VecModel};
@@ -18,6 +19,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 slint::include_modules!();
+
+#[derive(Clone)]
+struct LastMergeContext {
+    tx_id: String,
+    project_id: i64,
+    project_name: String,
+    repo_key: String,
+    worktree: PathBuf,
+    target: String,
+    remote_name: String,
+    result_oid: String,
+    result_ref: String,
+    expected_old: String,
+    result_generation: u64,
+    pushed: bool,
+}
 
 pub struct AppState {
     pub db: Arc<Db>,
@@ -30,6 +47,8 @@ pub struct AppState {
     pub batch_selected: Mutex<HashSet<i64>>,
     pub branches_cache: Mutex<Vec<crate::model::BranchRow>>,
     merge_selection: Mutex<Selection>,
+    last_merge: Mutex<Option<LastMergeContext>>,
+    merge_log_lines: Mutex<Vec<String>>,
     branch_load_generation: AtomicUsize,
 }
 
@@ -59,8 +78,21 @@ pub fn new_boot_id() -> String {
 }
 
 /// 跨会话数据目录互斥：CreateFileW 独占打开 instance.lock（dwShareMode=0）。
-/// 第二个实例打开失败 → 拒绝启动。句柄保持到进程退出，由 OS 回收并释放锁。
-pub fn acquire_instance_lock(data_dir: &std::path::Path) -> Result<()> {
+/// 第二个实例打开失败 → 拒绝启动。RAII 守卫在优雅退出或回退重启时关闭句柄释放锁；
+/// 异常崩溃时由 OS 回收。
+pub struct InstanceLock(isize);
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        if self.0 != 0 && self.0 != -1 {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0 as _);
+            }
+        }
+    }
+}
+
+pub fn acquire_instance_lock_guard(data_dir: &std::path::Path) -> Result<InstanceLock> {
     use windows_sys::Win32::Foundation::{GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, OPEN_ALWAYS};
     let path = data_dir.join("instance.lock");
@@ -71,12 +103,28 @@ pub fn acquire_instance_lock(data_dir: &std::path::Path) -> Result<()> {
             std::ptr::null_mut(), OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut(),
         );
         if handle == INVALID_HANDLE_VALUE {
-            return Err(GfmError::Config(
-                "数据目录已被另一个 GitFlow Manager 实例占用（instance.lock 独占）。".into()));
+            let os_err = std::io::Error::last_os_error();
+            return match os_err.raw_os_error() {
+                Some(32) => Err(GfmError::Config(
+                    "数据目录已被另一个 GitFlow Manager 实例占用（instance.lock 独占）。".into(),
+                )),
+                Some(code) => Err(GfmError::Config(format!(
+                    "无法打开实例锁文件 {}（Win32 错误 {code}: {os_err}）。",
+                    path.display()
+                ))),
+                None => Err(GfmError::Config(format!(
+                    "无法打开实例锁文件 {}（{os_err}）。",
+                    path.display()
+                ))),
+            };
         }
-        // HANDLE 为裸指针别名且无 Drop；句柄保活至进程结束（设计要求跨会话互斥）。
-        std::mem::forget(handle);
+        Ok(InstanceLock(handle as isize))
     }
+}
+
+pub fn acquire_instance_lock(data_dir: &std::path::Path) -> Result<()> {
+    let guard = acquire_instance_lock_guard(data_dir)?;
+    std::mem::forget(guard);
     Ok(())
 }
 
@@ -358,17 +406,45 @@ fn refresh_merge_project_matches(ui: &AppWindow, st: &AppState, views: &[crate::
 }
 
 fn publish_merge_candidates(ui: &AppWindow, st: &AppState) {
-    let mut s = st.merge_selection.lock().unwrap();
-    s.filter_branches(ui.get_merge_local_source(), ui.get_merge_remote_baseline(),
-        ui.get_merge_source_query().as_str(), ui.get_merge_target_query().as_str());
-    // 候选列表不带占位项；filter_branches 已清空已选，索引回到未选哨兵 -1。
-    let source: Vec<SharedString> = s.source_matches.iter().map(|r| SharedString::from(r.label())).collect();
-    let target: Vec<SharedString> = s.target_matches.iter().map(|r| SharedString::from(r.label())).collect();
+    let (source, target) = {
+        let mut s = st.merge_selection.lock().unwrap();
+        s.filter_branches(ui.get_merge_local_source(), ui.get_merge_remote_baseline(),
+            ui.get_merge_source_query().as_str(), ui.get_merge_target_query().as_str());
+        // 候选列表不带占位项；filter_branches 已清空已选，索引回到未选哨兵 -1。
+        let source: Vec<SharedString> = s.source_matches.iter().map(|r| SharedString::from(r.label())).collect();
+        let target: Vec<SharedString> = s.target_matches.iter().map(|r| SharedString::from(r.label())).collect();
+        (source, target)
+    };
     ui.set_merge_single_source_index(-1);
     ui.set_merge_single_target_index(-1);
     ui.set_merge_single_source_options(slint::ModelRc::new(VecModel::from(source)));
     ui.set_merge_single_target_options(slint::ModelRc::new(VecModel::from(target)));
     ui.set_result_visible(false);
+    ui.set_can_push_result(false);
+    if let Ok(mut lm) = st.last_merge.lock() { *lm = None; }
+    clear_merge_log(ui, st);
+    sync_quick_preset_props(ui, st);
+}
+
+fn sync_quick_preset_props(ui: &AppWindow, st: &AppState) {
+    let quick = st.merge_selection.lock().unwrap().quick_pair();
+    match quick {
+        Some((_proj, src, tgt, use_local, _remote_base)) => {
+            ui.set_quick_source_label(SharedString::from(src.short.clone()));
+            ui.set_quick_target_label(SharedString::from(tgt.short.clone()));
+            let hint = if use_local {
+                format!("本地源 · {} → 本地 {}（先 Fetch 再合并落地）", src.short, tgt.short)
+            } else {
+                format!("远端源 · origin/{} → origin/{}（以本次 Fetch 快照为准）", src.short, tgt.short)
+            };
+            ui.set_quick_mode_hint(SharedString::from(hint));
+        }
+        None => {
+            ui.set_quick_source_label(SharedString::from("develop"));
+            ui.set_quick_target_label(SharedString::from("master"));
+            ui.set_quick_mode_hint(SharedString::from("未检测到 develop → master/main 预设，可点击「自选分支合并」"));
+        }
+    }
 }
 
 /// 重建单模式分支组合框：候选按当前源/目标类型全量给出（不带占位项），
@@ -385,16 +461,19 @@ fn publish_branch_combo_state(ui: &AppWindow, st: &AppState) {
 }
 
 fn publish_batch_candidates(ui: &AppWindow, st: &AppState) {
-    let mut s = st.merge_selection.lock().unwrap();
-    let source_kind = if ui.get_merge_local_source() { merge_selection::RefKind::Local } else { merge_selection::RefKind::Origin };
-    let target_kind = if ui.get_merge_remote_baseline() { merge_selection::RefKind::Origin } else { merge_selection::RefKind::Local };
-    s.batch_source_matches = s.refs.iter().filter(|r| r.kind == source_kind).cloned().collect();
-    s.batch_target_matches = s.refs.iter().filter(|r| r.kind == target_kind).cloned().collect();
-    s.batch_source = None; s.batch_target = None;
-    let mut source = vec![SharedString::from("请选择源分支…")];
-    let mut target = vec![SharedString::from("请选择目标分支…")];
-    source.extend(s.batch_source_matches.iter().map(|r| SharedString::from(r.label())));
-    target.extend(s.batch_target_matches.iter().map(|r| SharedString::from(r.label())));
+    let (source, target) = {
+        let mut s = st.merge_selection.lock().unwrap();
+        let source_kind = if ui.get_merge_local_source() { merge_selection::RefKind::Local } else { merge_selection::RefKind::Origin };
+        let target_kind = if ui.get_merge_remote_baseline() { merge_selection::RefKind::Origin } else { merge_selection::RefKind::Local };
+        s.batch_source_matches = s.refs.iter().filter(|r| r.kind == source_kind).cloned().collect();
+        s.batch_target_matches = s.refs.iter().filter(|r| r.kind == target_kind).cloned().collect();
+        s.batch_source = None; s.batch_target = None;
+        let mut source = vec![SharedString::from("请选择源分支…")];
+        let mut target = vec![SharedString::from("请选择目标分支…")];
+        source.extend(s.batch_source_matches.iter().map(|r| SharedString::from(r.label())));
+        target.extend(s.batch_target_matches.iter().map(|r| SharedString::from(r.label())));
+        (source, target)
+    };
     ui.set_merge_source_index(0); ui.set_merge_target_index(0);
     ui.set_source_options(slint::ModelRc::new(VecModel::from(source)));
     ui.set_target_options(slint::ModelRc::new(VecModel::from(target)));
@@ -443,8 +522,9 @@ fn submit_merge_options(st: &Arc<AppState>, ui: &AppWindow) {
                         if !s.complete(generation, pid, refs) { return; }
                         if local_cnt == 0 && origin_cnt == 0 {
                             "该项目暂无本地或 origin 远端分支。".to_string()
-                        } else if s.quick().is_some() {
-                            format!("已加载 本地 {local_cnt} / origin {origin_cnt} 个分支（origin/develop → origin/master 快捷预设就绪）。")
+                        } else if let Some((_p, src, tgt, use_local, _rb)) = s.quick_pair() {
+                            let prefix = if use_local { "" } else { "origin/" };
+                            format!("已加载 本地 {local_cnt} / origin {origin_cnt} 个分支（{prefix}{} → {prefix}{} 快捷预设就绪）。", src.short, tgt.short)
                         } else {
                             format!("已加载 本地 {local_cnt} / origin {origin_cnt} 个分支；请选择源和目标分支。")
                         }
@@ -493,6 +573,60 @@ fn show_toast(ui: &AppWindow, msg: &str, is_error: bool) {
 fn toast(ui: &AppWindow, msg: &str) { show_toast(ui, msg, false); }
 fn error_toast(ui: &AppWindow, msg: &str) { show_toast(ui, msg, true); }
 
+const MAX_MERGE_LOG_LINES: usize = 200;
+
+fn clear_merge_log(ui: &AppWindow, st: &AppState) {
+    if ui.get_merge_running() {
+        return;
+    }
+    if let Ok(mut lines) = st.merge_log_lines.lock() {
+        lines.clear();
+    }
+    ui.set_merge_progress_step(0);
+    ui.set_merge_progress_total(0);
+    ui.set_merge_progress_stage(SharedString::default());
+    ui.set_merge_exec_log(SharedString::default());
+}
+
+fn append_merge_log_line(ui: &AppWindow, st: &AppState, raw_line: &str) {
+    let entry = format!("[{}] {}", diag::local_time_hms(), redact(raw_line));
+    diag::info("merge", raw_line);
+    let joined = {
+        let mut guard = st.merge_log_lines.lock().unwrap();
+        guard.push(entry);
+        if guard.len() > MAX_MERGE_LOG_LINES {
+            let overflow = guard.len() - MAX_MERGE_LOG_LINES;
+            guard.drain(..overflow);
+        }
+        guard.join("\n")
+    };
+    ui.set_merge_exec_log(SharedString::from(joined));
+}
+
+fn post_merge_progress(
+    st: &Arc<AppState>,
+    ui_weak: &slint::Weak<AppWindow>,
+    result_generation: u64,
+    progress: MergeProgress,
+) {
+    let st_ui = st.clone();
+    let weak = ui_weak.clone();
+    slint::invoke_from_event_loop(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let current = st_ui.merge_selection.lock().unwrap().result_generation == result_generation;
+        if !current {
+            return;
+        }
+        ui.set_merge_progress_step(progress.step as i32);
+        ui.set_merge_progress_total(progress.total as i32);
+        ui.set_merge_progress_stage(SharedString::from(progress.stage));
+        if !progress.log_line.is_empty() {
+            append_merge_log_line(&ui, &st_ui, &progress.log_line);
+        }
+    })
+    .ok();
+}
+
 /// 入队一个调度任务：占用 in-flight 计数与可选 RepoKey 互斥域。
 fn submit<F>(st: Arc<AppState>, ui: &AppWindow, label: &str, repo_key: Option<String>, task: F) -> bool
 where F: FnOnce(&AtomicBool) -> Result<String> + Send + 'static {
@@ -510,45 +644,162 @@ where F: FnOnce(&AtomicBool) -> Result<String> + Send + 'static {
     } else { true }
 }
 
-/// 启动阶段打点：debug 构建输出累计耗时，release 为空操作（GUI 子系统无控制台）。
-#[cfg(debug_assertions)]
-fn boot_trace(label: &str, t0: std::time::Instant) {
-    eprintln!("[启动] {label} 累计 {:.1?}", t0.elapsed());
+#[derive(Debug, Clone, Default)]
+pub struct RunOptions {
+    pub explicit_data_dir: Option<String>,
+    pub git_path: String,
+    pub renderer: Option<RendererPreference>,
+    pub no_renderer_fallback: bool,
+    pub mirror_stderr: bool,
+    pub pass_console: bool,
 }
-#[cfg(not(debug_assertions))]
-fn boot_trace(_label: &str, _t0: std::time::Instant) {}
+
+/// 启动阶段打点：统一写入诊断日志（debug 或 `--console` 时同步输出 stderr）。
+fn boot_trace(label: &str, t0: std::time::Instant) {
+    diag::info("boot", &format!("{label} 完成（累计 {:.1?}）", t0.elapsed()));
+}
 
 pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
+    run_with_options(RunOptions {
+        explicit_data_dir: explicit_data_dir.map(|s| s.to_string()),
+        git_path: git_path.to_string(),
+        mirror_stderr: cfg!(debug_assertions),
+        ..Default::default()
+    })
+}
+
+pub fn run_with_options(opts: RunOptions) -> Result<()> {
     let boot_t0 = std::time::Instant::now();
+    diag::init_early(opts.mirror_stderr);
+    diag::info(
+        "boot",
+        &format!("启动开始 version={} pid={}", env!("CARGO_PKG_VERSION"), std::process::id()),
+    );
+
+    let env_info = diag::collect_env_info();
+    diag::info(
+        "env",
+        &format!(
+            "os={} arch={} rdp={} gpus={:?} exe={} cwd={} localappdata={}",
+            env_info.os_version,
+            env_info.arch,
+            env_info.is_rdp,
+            env_info.gpu_adapters,
+            env_info.exe_path,
+            env_info.cwd,
+            env_info.local_app_data
+        ),
+    );
+
+    let data_dir = resolve_data_dir(opts.explicit_data_dir.as_deref())?;
+    diag::info("boot", &format!("数据目录已解析: {}", data_dir.display()));
+    let instance_lock = acquire_instance_lock_guard(&data_dir)?;
+    diag::info("boot", "instance.lock 独占锁已取得");
+
+    let boot_id = new_boot_id();
+    let logs_dir = data_dir.join("logs");
+    match diag::attach_session_log(&logs_dir, &boot_id) {
+        Ok(p) => diag::info("boot", &format!("会话日志文件已打开: {}", p.display())),
+        Err(e) => diag::warn("boot", &format!("无法打开会话日志文件 {}: {e}", logs_dir.display())),
+    }
+
     // 字体注册必须发生在 UI 线程、窗口创建/首帧渲染之前；
     // Slint 的 fontdb 是线程本地单例，注册后所有 Text 都可用 "MiSans" 家族名。
     register_misans_font()?;
     boot_trace("字体注册", boot_t0);
-    let data_dir = resolve_data_dir(explicit_data_dir)?;
-    acquire_instance_lock(&data_dir)?;
-    let logs_dir = data_dir.join("logs");
+
     let db_path = data_dir.join("data.db");
     let db = Db::open(&db_path, true)?;
-    let boot_id = new_boot_id();
     db.begin_boot(&boot_id)?;
     let stopped = db.stop_batches_on_boot()?;
+    diag::info(
+        "db",
+        &format!(
+            "SQLite 打开完成 path={} boot_id={} stopped_batches={stopped}",
+            db_path.display(),
+            boot_id
+        ),
+    );
     boot_trace("数据库与 boot", boot_t0);
 
-    // 读取持久化设置（git 路径）。
-    let saved_git_path = db.settings().ok()
-        .and_then(|s| s.get("git_path").and_then(|v| v.as_str().map(|s| s.to_string())))
+    // 读取持久化设置（git 路径与渲染模式）。
+    let settings = db.settings().unwrap_or_default();
+    let saved_git_path = settings
+        .get("git_path")
+        .and_then(|v| v.as_str().map(|s| s.to_string()))
         .unwrap_or_default();
-    let effective_git_path = if git_path.is_empty() { saved_git_path.clone() } else { git_path.to_string() };
+    let effective_git_path = if opts.git_path.is_empty() {
+        saved_git_path.clone()
+    } else {
+        opts.git_path.clone()
+    };
+    let db_renderer_pref = settings
+        .get("renderer")
+        .and_then(|v| v.as_str())
+        .and_then(RendererPreference::parse);
+    let env_renderer_pref = std::env::var("GFM_RENDERER")
+        .ok()
+        .as_deref()
+        .and_then(RendererPreference::parse);
+    let slint_backend_env = std::env::var("SLINT_BACKEND").ok();
+    let ui_pending_path = logs_dir.join("ui-init.pending");
+    let has_pending_ui_init = ui_pending_path.exists();
+
+    let (effective_pref, selected_renderer, renderer_reason) = native_window::resolve_renderer(
+        opts.renderer.or(env_renderer_pref),
+        slint_backend_env.as_deref(),
+        db_renderer_pref,
+        env_info.is_rdp,
+        &env_info.gpu_adapters,
+        has_pending_ui_init,
+    );
+    diag::info(
+        "ui",
+        &format!(
+            "渲染器决策: pref={} selected={} reason={}",
+            effective_pref.as_str(),
+            selected_renderer.as_slint_name(),
+            renderer_reason
+        ),
+    );
+    diag::set_active_renderer(selected_renderer.as_slint_name());
+
+    if selected_renderer == SelectedRenderer::FemtoVG {
+        let _ = std::fs::create_dir_all(&logs_dir);
+        let _ = std::fs::write(&ui_pending_path, format!("boot_id={boot_id}\n"));
+        diag::set_ui_init_pending(Some(ui_pending_path.clone()));
+    } else {
+        diag::set_ui_init_pending(None);
+    }
 
     let scheduler = Scheduler::with_budget(3)?;
 
-    native_window::select_backend().map_err(|e| GfmError::Config(format!("UI 后端初始化失败: {e}")))?;
+    native_window::select_backend(selected_renderer)
+        .map_err(|e| GfmError::Config(format!("UI 后端初始化失败 ({}): {e}", selected_renderer.as_slint_name())))?;
     let ui = AppWindow::new().map_err(|e| GfmError::Config(format!("UI 初始化失败: {e}")))?;
     boot_trace("UI 后端与窗口创建", boot_t0);
+
+    let window_ready = Arc::new(AtomicBool::new(false));
     let caption_window = ui.as_weak();
+    let ready_flag = window_ready.clone();
+    let pending_marker = ui_pending_path.clone();
+    let renderer_name_log = selected_renderer.as_slint_name();
     slint::spawn_local(async move {
         if let Some(ui) = caption_window.upgrade() {
-            native_window::apply_caption_colors(ui.window()).await;
+            if native_window::apply_caption_colors(ui.window()).await {
+                ready_flag.store(true, Ordering::SeqCst);
+                let _ = std::fs::remove_file(&pending_marker);
+                diag::set_ui_init_pending(None);
+                diag::info(
+                    "ui",
+                    &format!(
+                        "主窗口创建并就绪 (renderer={renderer_name_log}, 累计 {:.1?})",
+                        boot_t0.elapsed()
+                    ),
+                );
+            } else {
+                diag::warn("ui", "未能获取 winit 窗口句柄，主窗口就绪标记未置位");
+            }
         }
     }).map_err(|e| GfmError::Config(format!("UI 初始化失败: {e}")))?;
     // Git 探测移出启动关键路径：先以未知能力位建窗，后台复核/探测完成后回 UI 更新；
@@ -564,10 +815,22 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
         batch_selected: Mutex::new(HashSet::new()),
         branches_cache: Mutex::new(Vec::new()),
         merge_selection: Mutex::new(Selection::default()),
+        last_merge: Mutex::new(None),
+        merge_log_lines: Mutex::new(Vec::new()),
         branch_load_generation: AtomicUsize::new(0),
     });
 
     ui.set_input_git_path(SharedString::from(saved_git_path));
+    ui.set_app_data_dir(SharedString::from(data_dir.to_string_lossy().into_owned()));
+    ui.set_app_logs_dir(SharedString::from(logs_dir.to_string_lossy().into_owned()));
+    ui.set_app_renderer_active(SharedString::from(format!(
+        "{} — {}",
+        selected_renderer.display_label(),
+        renderer_reason
+    )));
+    ui.set_input_renderer_mode(
+        db_renderer_pref.unwrap_or(RendererPreference::Auto).to_ui_index(),
+    );
     ui.set_git_ok(false);
     ui.set_git_version(SharedString::from("正在检测 Git…"));
     if stopped > 0 {
@@ -588,6 +851,7 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
         let ui_weak = ui.as_weak();
         std::thread::spawn(move || {
             let outcome = git::locate_git(&effective_git_path).and_then(|exe| {
+                diag::info("git", &format!("定位 git.exe: {}", exe.display()));
                 let cache = st.db.settings().ok()
                     .and_then(|s| s.get("probe_cache").cloned())
                     .and_then(|v| serde_json::from_value::<git::ProbeCache>(v).ok());
@@ -597,7 +861,19 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
                     r
                 })
             });
-            if let Err(e) = &outcome { eprintln!("Git 探测失败（只读模式继续）: {e}"); }
+            match &outcome {
+                Ok(r) => {
+                    let c = r.capabilities;
+                    diag::info(
+                        "git",
+                        &format!(
+                            "Git 探测完成 version={}.{}.{} fast={} classic={} read_baseline={} exe={}",
+                            c.major, c.minor, c.patch, c.fast, c.classic, c.read_baseline, r.exe.display()
+                        ),
+                    );
+                }
+                Err(e) => diag::warn("git", &format!("Git 探测失败（只读模式继续）: {e}")),
+            }
             boot_trace("Git 探测", boot_t0);
             slint::invoke_from_event_loop(move || {
                 let Some(ui) = ui_weak.upgrade() else { return };
@@ -709,6 +985,9 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
                     s.invalidate_result();
                 }
                 ui.set_result_visible(false);
+                ui.set_can_push_result(false);
+                if let Ok(mut lm) = st.last_merge.lock() { *lm = None; }
+                clear_merge_log(&ui, &st);
                 // 回显标签；清空过滤词并按「全部同类型分支」重建候选，已选索引保持有效。
                 ui.set_merge_single_source_combo_text(SharedString::from(
                     st.merge_selection.lock().unwrap().source.as_ref().map(|r| r.label()).unwrap_or_default()));
@@ -727,6 +1006,9 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
                     s.invalidate_result();
                 }
                 ui.set_result_visible(false);
+                ui.set_can_push_result(false);
+                if let Ok(mut lm) = st.last_merge.lock() { *lm = None; }
+                clear_merge_log(&ui, &st);
                 ui.set_merge_single_target_combo_text(SharedString::from(
                     st.merge_selection.lock().unwrap().target.as_ref().map(|r| r.label()).unwrap_or_default()));
                 ui.set_merge_target_query(SharedString::default());
@@ -791,7 +1073,10 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
                         if let Ok(mut g) = st.git.lock() { *g = Some(r); }
                         (s, ok)
                     }
-                    Err(e) => (format!("检测失败: {e}"), false),
+                    Err(e) => {
+                        diag::warn("git", &format!("手动检测 Git 失败: {e}"));
+                        (format!("检测失败: {e}"), false)
+                    },
                 };
                 slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_weak.upgrade() {
@@ -919,7 +1204,7 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
         });
     }
 
-    // 回调：单项目合并准备
+    // 回调：单项目实际合并（Fetch → 计算 + 私有锚点 → 安全落地本地分支）
     {
         let st = state.clone();
         let ui_weak = ui.as_weak();
@@ -932,31 +1217,180 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
                 ui.get_merge_single_target_index(), local, remote);
             let Some((project, source, target)) = chosen else { error_toast(&ui, "请选择当前项目的源与目标分支。"); return; };
             trigger_single_merge(st.clone(), &ui, ui_weak.clone(), project, source.short, target.short,
-                if remote { Baseline::Remote } else { Baseline::Local }, local);
+                if remote { Baseline::Remote } else { Baseline::Local }, local, false);
         });
     }
 
-    // 回调：快捷合并（develop -> master，远端基线）
+    // 回调：单项目合并并推送
+    {
+        let st = state.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_start_merge_and_push(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let local = ui.get_merge_local_source();
+            let remote = ui.get_merge_remote_baseline();
+            let chosen = st.merge_selection.lock().unwrap().selected(
+                ui.get_merge_single_source_index(),
+                ui.get_merge_single_target_index(), local, remote);
+            let Some((project, source, target)) = chosen else { error_toast(&ui, "请选择当前项目的源与目标分支。"); return; };
+            trigger_single_merge(st.clone(), &ui, ui_weak.clone(), project, source.short, target.short,
+                if remote { Baseline::Remote } else { Baseline::Local }, local, true);
+        });
+    }
+
+    // 回调：快捷合并（仅本地落地）
     {
         let st = state.clone();
         let ui_weak = ui.as_weak();
         ui.on_start_quick_merge(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let choice = st.merge_selection.lock().unwrap().quick();
-            let Some((project, source, target)) = choice else {
-                error_toast(&ui, "请先选择项目并加载 origin/develop 与 origin/master。"); return;
+            let choice = st.merge_selection.lock().unwrap().quick_pair();
+            let Some((project, source, target, use_local, remote_base)) = choice else {
+                error_toast(&ui, "未检测到 develop → master/main 分支预设，请使用「自选分支合并」。"); return;
             };
             trigger_single_merge(st.clone(), &ui, ui_weak.clone(), project,
-                source.short, target.short, Baseline::Remote, false);
+                source.short, target.short,
+                if remote_base { Baseline::Remote } else { Baseline::Local }, use_local, false);
         });
     }
 
-    // 回调：推送（v1 一律阻断，诚实告知）
+    // 回调：快捷合并并一键推送
     {
+        let st = state.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_start_quick_merge_and_push(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let choice = st.merge_selection.lock().unwrap().quick_pair();
+            let Some((project, source, target, use_local, remote_base)) = choice else {
+                error_toast(&ui, "未检测到 develop → master/main 分支预设，请使用「自选分支合并」。"); return;
+            };
+            trigger_single_merge(st.clone(), &ui, ui_weak.clone(), project,
+                source.short, target.short,
+                if remote_base { Baseline::Remote } else { Baseline::Local }, use_local, true);
+        });
+    }
+
+    // 回调：推送最近一次已合并的结果到远端
+    {
+        let st = state.clone();
         let ui_weak = ui.as_weak();
         ui.on_push_result(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                toast(&ui, "推送已阻断：服务端 receive-pack 旧值语义尚未经隔离夹具核验（信任端点集初始为空）。结果已锚定，可手动本地应用。");
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let ctx = st.last_merge.lock().unwrap().clone();
+            let Some(ctx) = ctx else {
+                error_toast(&ui, "请先执行一次合并。");
+                return;
+            };
+            if ctx.pushed {
+                toast(&ui, "本次合并结果已推送到远端。");
+                return;
+            }
+            ui.set_can_push_result(false);
+            ui.set_merge_running(true);
+            ui.set_merge_progress_step(0);
+            ui.set_merge_progress_total(2);
+            ui.set_merge_progress_stage(SharedString::from("正在排队等待推送…"));
+            append_merge_log_line(
+                &ui,
+                &st,
+                &format!("--- 开始推送远端：{} ({} → {}/{}) ---", ctx.project_name, ctx.target, ctx.remote_name, ctx.target),
+            );
+
+            let st_job = st.clone();
+            let ui_weak = ui_weak.clone();
+            let repo_key = ctx.repo_key.clone();
+            let pid = ctx.project_id;
+            let res_gen = ctx.result_generation;
+            let queued = submit(st.clone(), &ui, "push", Some(repo_key.clone()), move |cancel| {
+                let push_res = (|| -> Result<crate::merge::PushResult> {
+                    let g = st_job.git.lock().map_err(|_| GfmError::Invariant("git mutex poisoned"))?;
+                    let Some(g) = g.as_ref() else { return Err(GfmError::GitEnv("Git 未检测".into())) };
+                    let engine = MergeEngine { db: &st_job.db, git: g, logs_dir: st_job.logs_dir.clone() };
+                    let push_req = PushRequest {
+                        tx_id: ctx.tx_id.clone(),
+                        project_id: ctx.project_id,
+                        project_name: ctx.project_name.clone(),
+                        repo_key: ctx.repo_key.clone(),
+                        worktree: ctx.worktree.clone(),
+                        target: ctx.target.clone(),
+                        remote_name: ctx.remote_name.clone(),
+                        result_oid: ctx.result_oid.clone(),
+                        result_ref: ctx.result_ref.clone(),
+                        expected_old: ctx.expected_old.clone(),
+                        boot_id: st_job.boot_id.clone(),
+                    };
+                    let res = engine.push_prepared_with_progress(&push_req, cancel, &|p| {
+                        post_merge_progress(&st_job, &ui_weak, res_gen, p);
+                    });
+                    let _ = service::refresh_project(&st_job.db, g, pid);
+                    res
+                })();
+                let st_ui = st_job.clone();
+                let ui_w = ui_weak.clone();
+                match push_res {
+                    Ok(pr) => {
+                        let summary = pr.summary.clone();
+                        let remote_ref = pr.remote_ref.clone();
+                        slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_w.upgrade() {
+                                reload_projects(&ui, &st_ui);
+                                reload_transactions(&ui, &st_ui);
+                                reload_ops(&ui, &st_ui);
+                                let current = st_ui.merge_selection.lock().unwrap().result_generation == res_gen;
+                                if current {
+                                    ui.set_merge_running(false);
+                                    ui.set_merge_progress_step(2);
+                                    ui.set_merge_progress_total(2);
+                                    ui.set_merge_progress_stage(SharedString::from("推送完成"));
+                                    append_merge_log_line(&ui, &st_ui, &format!("[成功] {summary}"));
+                                    if let Ok(mut lm) = st_ui.last_merge.lock() {
+                                        if let Some(m) = lm.as_mut() { m.pushed = true; }
+                                    }
+                                    ui.set_can_push_result(false);
+                                    ui.set_result_ok(true);
+                                    ui.set_result_title(SharedString::from(format!("已合并并推送到 {remote_ref}")));
+                                    ui.set_result_hint(SharedString::from(summary.clone()));
+                                }
+                            }
+                        }).ok();
+                        Ok(pr.summary)
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        let cancelled = matches!(e, GfmError::Cancelled)
+                            || matches!(e, GfmError::GitCmd { kind: crate::error::GitCmdError::Cancelled, .. });
+                        slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_w.upgrade() {
+                                reload_projects(&ui, &st_ui);
+                                reload_transactions(&ui, &st_ui);
+                                reload_ops(&ui, &st_ui);
+                                let current = st_ui.merge_selection.lock().unwrap().result_generation == res_gen;
+                                if current {
+                                    ui.set_merge_running(false);
+                                    ui.set_merge_progress_stage(SharedString::from(if cancelled { "推送已取消" } else { "推送失败" }));
+                                    append_merge_log_line(&ui, &st_ui, &format!("[失败] {msg}"));
+                                    ui.set_can_push_result(true);
+                                    ui.set_result_ok(false);
+                                    ui.set_result_title(SharedString::from(if cancelled {
+                                        "本地已合并，推送已取消"
+                                    } else {
+                                        "本地已合并，推送远端失败"
+                                    }));
+                                    ui.set_result_hint(SharedString::from(format!(
+                                        "本地已合并成功，但本次推送远端失败：{msg}\n可检查网络/权限或远端冲突后重新点击「推送远端」。"
+                                    )));
+                                }
+                            }
+                        }).ok();
+                        Err(e)
+                    }
+                }
+            });
+            if !queued {
+                ui.set_merge_running(false);
+                ui.set_can_push_result(true);
+                ui.set_merge_progress_stage(SharedString::from("推送未入队"));
+                append_merge_log_line(&ui, &st, "[失败] 推送任务未入队（后台队列已满或正在关闭）");
             }
         });
     }
@@ -1134,9 +1568,36 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
         ui.on_save_settings(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let path_in = ui.get_input_git_path().to_string();
-            let st = st.clone();
+            let renderer_pref = RendererPreference::from_ui_index(ui.get_input_renderer_mode());
+            let prev_renderer = st.db.settings().ok()
+                .and_then(|s| s.get("renderer").and_then(|v| v.as_str().map(|x| x.to_string())));
             let _ = st.db.set_setting("git_path", serde_json::json!(path_in));
-            toast(&ui, "设置已保存（settings 表持久化）。");
+            let _ = st.db.set_setting("renderer", serde_json::json!(renderer_pref.as_str()));
+            diag::info(
+                "settings",
+                &format!("保存设置 git_path={path_in} renderer={}", renderer_pref.as_str()),
+            );
+            let changed_renderer = prev_renderer.as_deref() != Some(renderer_pref.as_str())
+                && !(prev_renderer.is_none() && renderer_pref == RendererPreference::Auto);
+            if changed_renderer {
+                toast(&ui, "设置已保存；渲染模式将在下次启动时生效。");
+            } else {
+                toast(&ui, "设置已保存（settings 表持久化）。");
+            }
+        });
+    }
+
+    // 回调：打开诊断日志目录
+    {
+        let st = state.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_open_logs_dir(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            diag::info("ui", &format!("请求打开日志目录: {}", st.logs_dir.display()));
+            if let Err(e) = diag::open_directory_in_explorer(&st.logs_dir) {
+                diag::error("ui", &format!("打开日志目录失败: {e}"));
+                error_toast(&ui, &e.to_string());
+            }
         });
     }
 
@@ -1158,9 +1619,18 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
                 Some(outcome) => {
                     poll_state.inflight.fetch_sub(1, Ordering::SeqCst);
                     let (detail, is_err) = match &outcome {
-                        JobOutcome::Completed { detail, .. } => (detail.clone(), false),
-                        JobOutcome::Failed { error, .. } => (error.clone(), true),
-                        JobOutcome::Cancelled { .. } => ("已取消".into(), false),
+                        JobOutcome::Completed { id, detail } => {
+                            diag::info("job", &format!("任务完成 id={} detail={detail}", id.0));
+                            (detail.clone(), false)
+                        }
+                        JobOutcome::Failed { id, error } => {
+                            diag::error("job", &format!("任务失败 id={} error={error}", id.0));
+                            (error.clone(), true)
+                        }
+                        JobOutcome::Cancelled { id } => {
+                            diag::warn("job", &format!("任务已取消 id={}", id.0));
+                            ("已取消".into(), false)
+                        }
                     };
                     let state_ui = poll_state.clone();
                     slint::invoke_from_event_loop({
@@ -1178,9 +1648,60 @@ pub fn run(explicit_data_dir: Option<&str>, git_path: &str) -> Result<()> {
         }
     });
 
-    ui.run().map_err(|e| GfmError::Config(format!("UI 运行失败: {e}")))?;
+    let run_res = ui.run();
     drop(poll);
     if let Ok(mut s) = state.scheduler.lock() { s.shutdown(Duration::from_secs(2)); }
+
+    match run_res {
+        Ok(()) => {
+            diag::info("boot", "主事件循环正常退出");
+            drop(ui);
+            drop(state);
+            drop(instance_lock);
+            Ok(())
+        }
+        Err(e) => {
+            let err_text = format!("UI 运行失败: {e}");
+            diag::error("ui", &err_text);
+            let can_fallback = !window_ready.load(Ordering::SeqCst)
+                && effective_pref == RendererPreference::Auto
+                && selected_renderer == SelectedRenderer::FemtoVG
+                && !opts.no_renderer_fallback;
+            if can_fallback {
+                diag::warn("ui", "femtovg 首窗未就绪且运行失败，尝试以 --renderer=software 自动回退重启");
+                drop(ui);
+                drop(state);
+                drop(instance_lock);
+                if let Err(spawn_err) = relaunch_with_software_renderer(&opts) {
+                    diag::error("ui", &format!("自动回退启动 software 渲染失败: {spawn_err}"));
+                    return Err(GfmError::Config(format!(
+                        "{err_text}（自动切换软件渲染重启亦失败: {spawn_err}）"
+                    )));
+                }
+                return Ok(());
+            }
+            drop(ui);
+            drop(state);
+            drop(instance_lock);
+            Err(GfmError::Config(err_text))
+        }
+    }
+}
+
+fn relaunch_with_software_renderer(opts: &RunOptions) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    if let Some(dir) = &opts.explicit_data_dir {
+        cmd.arg("--data-dir").arg(dir);
+    }
+    if !opts.git_path.is_empty() {
+        cmd.arg("--git-path").arg(&opts.git_path);
+    }
+    if opts.pass_console {
+        cmd.arg("--console");
+    }
+    cmd.arg("--renderer=software").arg("--no-renderer-fallback");
+    cmd.spawn()?;
     Ok(())
 }
 
@@ -1232,10 +1753,14 @@ fn choose_project_folder(st: Arc<AppState>, ui: &AppWindow, purpose: FolderPurpo
                 FolderPurpose::ScanRoot => trigger_scan_root(st, &ui, weak, path),
             },
             Ok(None) => {},
-            Err(e) => error_toast(&ui, &e.to_string()),
+            Err(e) => {
+                diag::error("ui", &format!("文件夹选择器失败: {e}"));
+                error_toast(&ui, &e.to_string());
+            }
         }
     }) {
         ui.set_folder_picker_open(false);
+        diag::error("ui", &format!("无法调度文件夹选择器回调: {e}"));
         error_toast(ui, &format!("无法打开文件夹选择器：{e}"));
     }
 }
@@ -1327,6 +1852,7 @@ fn open_project_and_load(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_single_merge(
     st: Arc<AppState>,
     ui: &AppWindow,
@@ -1336,6 +1862,7 @@ fn trigger_single_merge(
     target: String,
     baseline: Baseline,
     use_local_source: bool,
+    also_push: bool,
 ) {
     let pid = project.id;
     let Some((_, path, pname)) = project_by_id(&st, pid) else { error_toast(ui, "所选项目已不存在，请重新选择。"); return };
@@ -1349,63 +1876,206 @@ fn trigger_single_merge(
         selection.result_generation
     };
     ui.set_result_visible(false);
+    ui.set_can_push_result(false);
+    if let Ok(mut lm) = st.last_merge.lock() { *lm = None; }
+
     let repo_key: String = st.db.write(|c| {
         Ok(c.query_row(
             "SELECT repo_key FROM projects WHERE id=?1", rusqlite::params![pid], |r| r.get(0))?)
     }).unwrap_or_default();
     if repo_key.is_empty() { error_toast(ui, "项目缺少仓库身份；请先刷新。"); return; }
     let remote_name = guess_remote(&st, pid);
-    submit(st.clone(), ui, "merge", Some(repo_key.clone()), move |cancel| {
-        let g = st.git.lock().map_err(|_| GfmError::Invariant("git mutex poisoned"))?;
-        let Some(g) = g.as_ref() else { return Err(GfmError::GitEnv("Git 未检测".into())) };
-        let engine = MergeEngine { db: &st.db, git: g, logs_dir: st.logs_dir.clone() };
-        let req = MergeRequest {
-            project_id: pid, project_name: pname.clone(), repo_key: repo_key.clone(),
-            worktree: PathBuf::from(&path), source: source.clone(), target: target.clone(),
-            baseline, remote_name: remote_name.clone(), use_local_source,
-            boot_id: st.boot_id.clone(), batch_id: None, stop_at_effect_ready: false,
-        };
-        let result = engine.prepare_merge(&req, cancel)?;
-        let ui_weak = ui_weak.clone();
-        let st_ui = st.clone();
-        let r = result.clone();
-        let source_kind = if use_local_source { "本地源" } else { "远端源" };
-        let base_kind = match baseline { Baseline::Remote => "远端基线", Baseline::Local => "本地基线" };
-        let attribution = format!("{} — {} · {} ({}) → {} ({})", pname, path, source, source_kind, target, base_kind);
-        let hint_with_check = if r.manual_apply_hint.is_empty() {
-            String::new()
-        } else {
-            format!("{}\n提示：手动执行前请先核实目标仓库当前检出分支是否为 {}。", r.manual_apply_hint, target)
-        };
-        slint::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                let current = st_ui.merge_selection.lock().unwrap().result_generation == result_generation;
-                reload_transactions(&ui, &st_ui);
-                reload_ops(&ui, &st_ui);
-                if !current { return; }
-                let conflicts = r.conflicts.join("\n");
-                if conflicts.is_empty() {
-                    ui.set_result_ok(true);
-                    ui.set_result_title(SharedString::from(format!("准备完成 · {}", r.form.as_str())));
-                    ui.set_result_conflicts(SharedString::from(""));
-                    ui.set_result_hint(SharedString::from(hint_with_check));
+    let total_steps: i32 = if also_push { 6 } else { 5 };
+    let source_kind = if use_local_source { "本地源" } else { "远端源" };
+    let base_kind = match baseline { Baseline::Remote => "远端基线", Baseline::Local => "本地基线" };
+    let attribution = format!("{} — {} · {} ({}) → {} ({})", pname, path, source, source_kind, target, base_kind);
+
+    if let Ok(mut lines) = st.merge_log_lines.lock() {
+        lines.clear();
+    }
+    ui.set_merge_running(true);
+    ui.set_merge_progress_step(0);
+    ui.set_merge_progress_total(total_steps);
+    ui.set_merge_progress_stage(SharedString::from("正在排队等待执行…"));
+    ui.set_merge_exec_log(SharedString::default());
+    append_merge_log_line(
+        &ui,
+        &st,
+        &format!(
+            "开始{}：{attribution}",
+            if also_push { "合并并推送" } else { "本地合并" }
+        ),
+    );
+
+    let op_label = if also_push { "merge-push" } else { "merge" };
+    let st_job = st.clone();
+    let ui_w = ui_weak.clone();
+    let queued = submit(st.clone(), ui, op_label, Some(repo_key.clone()), move |cancel| {
+        let exec_res = (|| -> Result<ExecuteMergeResult> {
+            let g = st_job.git.lock().map_err(|_| GfmError::Invariant("git mutex poisoned"))?;
+            let Some(g) = g.as_ref() else { return Err(GfmError::GitEnv("Git 未检测".into())) };
+            let engine = MergeEngine { db: &st_job.db, git: g, logs_dir: st_job.logs_dir.clone() };
+            let worktree_path = PathBuf::from(&path);
+            let req = MergeRequest {
+                project_id: pid, project_name: pname.clone(), repo_key: repo_key.clone(),
+                worktree: worktree_path.clone(), source: source.clone(), target: target.clone(),
+                baseline, remote_name: remote_name.clone(), use_local_source,
+                boot_id: st_job.boot_id.clone(), batch_id: None, stop_at_effect_ready: false,
+            };
+            let res = if also_push {
+                engine.execute_merge_and_push_with_progress(&req, cancel, &|p| {
+                    post_merge_progress(&st_job, &ui_w, result_generation, p);
+                })
+            } else {
+                engine.execute_merge_with_progress(&req, cancel, &|p| {
+                    post_merge_progress(&st_job, &ui_w, result_generation, p);
+                })
+            };
+            let _ = service::refresh_project(&st_job.db, g, pid);
+            res
+        })();
+
+        let ui_weak = ui_w.clone();
+        let st_ui = st_job.clone();
+        match exec_res {
+            Ok(res) => {
+                let r = res.prepared.clone();
+                let local_mode = res.local_mode;
+                let pushed_res = res.pushed.clone();
+                let push_err = res.push_error.clone();
+                let summary = res.summary.clone();
+                let attribution_ok = attribution.clone();
+                let target_clone = target.clone();
+                let remote_clone = remote_name.clone();
+                let pname_clone = pname.clone();
+                let repo_key_clone = repo_key.clone();
+                let worktree_clone = PathBuf::from(&path);
+
+                slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        reload_projects(&ui, &st_ui);
+                        reload_transactions(&ui, &st_ui);
+                        reload_ops(&ui, &st_ui);
+                        let current = st_ui.merge_selection.lock().unwrap().result_generation == result_generation;
+                        if !current { return; }
+                        ui.set_merge_running(false);
+                        ui.set_merge_progress_step(total_steps);
+                        ui.set_merge_progress_total(total_steps);
+                        let conflicts = r.conflicts.join("\n");
+                        if !conflicts.is_empty() {
+                            ui.set_merge_progress_stage(SharedString::from("合并存在冲突"));
+                            append_merge_log_line(&ui, &st_ui, "[冲突] 合并存在冲突，未修改本地分支");
+                            ui.set_result_ok(false);
+                            ui.set_result_title(SharedString::from("合并存在冲突；未修改本地分支"));
+                            ui.set_result_conflicts(SharedString::from(conflicts));
+                            ui.set_result_hint(SharedString::from("请解决冲突后重新发起合并。"));
+                            ui.set_can_push_result(false);
+                        } else {
+                            let pushed_ok = pushed_res.is_some();
+                            let can_push = local_mode.is_some() && !pushed_ok;
+                            let title = if let Some(pr) = &pushed_res {
+                                match pr.status {
+                                    PushStatus::Pushed => format!("合并并推送完成 · {}", r.form.as_str()),
+                                    PushStatus::UpToDate => format!("合并完成（远端已是最新） · {}", r.form.as_str()),
+                                }
+                            } else if push_err.is_some() {
+                                format!("本地已合并，推送远端失败 · {}", r.form.as_str())
+                            } else {
+                                match local_mode {
+                                    Some(LocalApplyMode::AlreadyUpToDate) => format!("本地已是最新 · {}", r.form.as_str()),
+                                    Some(LocalApplyMode::UpdateRef) | Some(LocalApplyMode::MergeFfOnly) => {
+                                        format!("本地合并完成 · {}", r.form.as_str())
+                                    }
+                                    None => format!("准备完成 · {}", r.form.as_str()),
+                                }
+                            };
+                            let hint = if let Some(err_msg) = &push_err {
+                                format!("本地分支 {target_clone} 已更新到 {}，但推送远端失败：{err_msg}\n可排查后点击「推送远端」重试。", r.result_oid)
+                            } else if pushed_ok {
+                                summary.clone()
+                            } else {
+                                format!("{summary}\n如需同步到远端仓库，可直接点击「推送远端」。")
+                            };
+                            ui.set_merge_progress_stage(SharedString::from(title.clone()));
+                            append_merge_log_line(&ui, &st_ui, &format!("[完成] {title} · {summary}"));
+                            ui.set_result_ok(push_err.is_none());
+                            ui.set_result_title(SharedString::from(title));
+                            ui.set_result_conflicts(SharedString::from(""));
+                            ui.set_result_hint(SharedString::from(hint));
+                            ui.set_can_push_result(can_push);
+                            if local_mode.is_some() {
+                                if let Ok(mut lm) = st_ui.last_merge.lock() {
+                                    *lm = Some(LastMergeContext {
+                                        tx_id: r.tx_id.clone(),
+                                        project_id: pid,
+                                        project_name: pname_clone,
+                                        repo_key: repo_key_clone,
+                                        worktree: worktree_clone,
+                                        target: target_clone,
+                                        remote_name: remote_clone,
+                                        result_oid: r.result_oid.clone(),
+                                        result_ref: r.result_ref.clone(),
+                                        expected_old: r.remote_expected_old.clone().unwrap_or_else(|| ZERO_OID.to_string()),
+                                        result_generation,
+                                        pushed: pushed_ok,
+                                    });
+                                }
+                            }
+                        }
+                        ui.set_result_attribution(SharedString::from(attribution_ok));
+                        ui.set_result_form(SharedString::from(r.form.as_str()));
+                        ui.set_result_oid(SharedString::from(r.result_oid.clone()));
+                        ui.set_result_ref(SharedString::from(r.result_ref.clone()));
+                        ui.set_result_visible(true);
+                    }
+                }).ok();
+
+                if !res.prepared.conflicts.is_empty() {
+                    Err(GfmError::RepoState { code: "E_MERGE_CONFLICT", detail: "存在冲突文件".into() })
+                } else if let Some(err_msg) = res.push_error {
+                    Err(GfmError::GitEnv(err_msg))
                 } else {
-                    ui.set_result_ok(false);
-                    ui.set_result_title(SharedString::from("合并存在冲突；未产生结果，未锚定"));
-                    ui.set_result_conflicts(SharedString::from(conflicts));
-                    ui.set_result_hint(SharedString::from("请解决冲突后重新发起新事务。"));
+                    Ok(res.summary)
                 }
-                ui.set_result_attribution(SharedString::from(attribution));
-                ui.set_result_form(SharedString::from(r.form.as_str()));
-                ui.set_result_oid(SharedString::from(r.result_oid.clone()));
-                ui.set_result_ref(SharedString::from(r.result_ref.clone()));
-                ui.set_result_visible(true);
             }
-        }).ok();
-        if result.conflicts.is_empty() {
-            Ok(format!("合并准备完成：{}", result.result_ref))
-        } else {
-            Err(GfmError::RepoState { code: "E_MERGE_CONFLICT", detail: "存在冲突文件".into() })
+            Err(e) => {
+                let err_msg = e.to_string();
+                let cancelled = matches!(e, GfmError::Cancelled)
+                    || matches!(e, GfmError::GitCmd { kind: crate::error::GitCmdError::Cancelled, .. });
+                let attribution_err = attribution.clone();
+                slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        reload_projects(&ui, &st_ui);
+                        reload_transactions(&ui, &st_ui);
+                        reload_ops(&ui, &st_ui);
+                        let current = st_ui.merge_selection.lock().unwrap().result_generation == result_generation;
+                        if !current { return; }
+                        ui.set_merge_running(false);
+                        ui.set_merge_progress_stage(SharedString::from(if cancelled { "任务已取消" } else { "合并执行失败" }));
+                        append_merge_log_line(&ui, &st_ui, &format!("[失败] {err_msg}"));
+                        ui.set_result_ok(false);
+                        ui.set_result_title(SharedString::from(if cancelled {
+                            "合并任务已取消"
+                        } else {
+                            "合并执行失败"
+                        }));
+                        ui.set_result_attribution(SharedString::from(attribution_err));
+                        ui.set_result_form(SharedString::default());
+                        ui.set_result_oid(SharedString::default());
+                        ui.set_result_ref(SharedString::default());
+                        ui.set_result_conflicts(SharedString::default());
+                        ui.set_result_hint(SharedString::from(err_msg));
+                        ui.set_can_push_result(false);
+                        ui.set_result_visible(true);
+                    }
+                }).ok();
+                Err(e)
+            }
         }
     });
+    if !queued {
+        ui.set_merge_running(false);
+        ui.set_merge_progress_stage(SharedString::from("任务未入队"));
+        append_merge_log_line(ui, &st, "[失败] 合并任务未入队（后台队列已满或正在关闭）");
+    }
 }

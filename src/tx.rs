@@ -167,6 +167,8 @@ impl<'a> TxEngine<'a> {
             let json = intent.to_json();
             let digest = format!("{:x}", Sha256::digest(json.as_bytes()));
             let now = now_secs();
+            c.execute("UPDATE transactions SET attempt_no=?2,updated_at=?3 WHERE id=?1",
+                params![&intent.tx_id, attempt_no, now])?;
             c.execute(
                 "INSERT INTO attempts(id,tx_id,attempt_no,kind,project_id,project_name,repo_key,boot_id,
                    intent_json,intent_sha256,requested_at,intent_committed_at)
@@ -174,8 +176,8 @@ impl<'a> TxEngine<'a> {
                 params![attempt_id, intent.tx_id, attempt_no, intent.kind, intent.project_id,
                     intent.project_name, intent.repo_key, intent.boot_id, json, digest, now, now],
             )?;
-            c.execute("UPDATE transactions SET phase='IntentCommitted',attempt_no=?2,updated_at=?3 WHERE id=?1",
-                params![&intent.tx_id, attempt_no, now])?;
+            c.execute("UPDATE transactions SET phase='IntentCommitted',updated_at=?2 WHERE id=?1",
+                params![&intent.tx_id, now])?;
             Ok(attempt_id)
         })
     }
@@ -235,7 +237,8 @@ impl<'a> TxEngine<'a> {
                     json, now_secs()],
             )?;
             c.execute(
-                "UPDATE transactions SET remote_effect=?2,remote_observation=?3,local_outcome=?4,
+                "UPDATE transactions SET remote_effect=?2,remote_observation=?3,
+                   local_outcome=CASE WHEN ?4='NotRequested' AND local_outcome='Applied' THEN 'Applied' ELSE ?4 END,
                    cleanup_state=?5,updated_at=?6 WHERE id=?1",
                 params![tx_id, effect.as_str(), observation.as_str(), local.as_str(), cleanup.as_str(), now_secs()],
             )?;
@@ -276,12 +279,42 @@ impl<'a> TxEngine<'a> {
         Ok(classification.effect)
     }
 
+    /// 记录 push_porcelain 回执观测，满足 trg_attempt_outcomes_evidence_insert 外键与分类门禁。
+    pub fn record_push_porcelain_observation(
+        &self,
+        attempt_id: &str,
+        remote_name: &str,
+        full_ref: &str,
+        endpoint_hash: &str,
+        stdout: &[u8],
+        accepted: bool,
+    ) -> Result<()> {
+        let hash = format!("{:x}", Sha256::digest(stdout));
+        self.db.write(|c| {
+            c.execute(
+                "INSERT INTO remote_observations(attempt_id,observed_at,remote_name,ref_name,
+                   endpoint_hash,observation,source,raw_sha256,porcelain_result)
+                 VALUES (?1,?2,?3,?4,?5,'NotChecked','push_porcelain',?6,?7)",
+                params![
+                    attempt_id,
+                    now_secs(),
+                    remote_name,
+                    full_ref,
+                    endpoint_hash,
+                    hash,
+                    if accepted { "accepted" } else { "rejected" },
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
     /// 记录只读观测，明示不改变远端效果；Unknown 永不升级。
     pub fn record_observation(&self, attempt_id: &str, endpoint_hash: &str, full_ref: &str, observation: RemoteObservation, oid: Option<&str>) -> Result<()> {
         self.db.write(|c| {
             c.execute(
                 "INSERT INTO remote_observations(attempt_id,observed_at,ref_name,endpoint_hash,observation,observed_oid,source)
-                 VALUES (?1,?2,?3,?4,?5,?6,'ls-remote')",
+                 VALUES (?1,?2,?3,?4,?5,?6,'ls_remote')",
                 params![attempt_id, now_secs(), full_ref, endpoint_hash, observation.as_str(), oid],
             )?;
             Ok(())

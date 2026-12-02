@@ -128,11 +128,35 @@ impl Selection {
             || target.kind != if remote { RefKind::Origin } else { RefKind::Local } { return None; }
         Some((self.project.clone()?, source.clone(), target.clone()))
     }
+    #[allow(dead_code)]
     pub fn quick(&self) -> Option<(ProjectChoice, Candidate, Candidate)> {
         if self.accepted_generation != Some(self.generation) || self.loading { return None; }
         let source = self.refs.iter().find(|r| r.kind == RefKind::Origin && r.short == "develop")?;
         let target = self.refs.iter().find(|r| r.kind == RefKind::Origin && r.short == "master")?;
         Some((self.project.clone()?, source.clone(), target.clone()))
+    }
+    /// 快捷合并预设自动识别：优先远端 origin/develop → origin/master，
+    /// 其次 origin/develop → origin/main，再次本地 develop → master / main。
+    /// 返回 (project, source, target, use_local_source, remote_baseline)。
+    pub fn quick_pair(&self) -> Option<(ProjectChoice, Candidate, Candidate, bool, bool)> {
+        if self.accepted_generation != Some(self.generation) || self.loading { return None; }
+        let project = self.project.clone()?;
+        let find = |kind: RefKind, name: &str| {
+            self.refs.iter().find(|r| r.kind == kind && r.short == name).cloned()
+        };
+        for (src_kind, tgt_kind, use_local, remote_base) in [
+            (RefKind::Origin, RefKind::Origin, false, true),
+            (RefKind::Local, RefKind::Local, true, false),
+        ] {
+            if let Some(src) = find(src_kind, "develop") {
+                for tgt_name in ["master", "main"] {
+                    if let Some(tgt) = find(tgt_kind, tgt_name) {
+                        return Some((project, src, tgt, use_local, remote_base));
+                    }
+                }
+            }
+        }
+        None
     }
     /// 组合框视图：不带占位项的候选标签 + 已选项的 0 基索引（未选 → -1）。
     /// 不修改任何已选状态——供选中回显后在「清空过滤词」与「保留已选」之间保持一致。
@@ -194,6 +218,26 @@ mod tests {
         assert!(s.quick().is_none());
         s.complete(g, 1, parse_refs(b"refs/heads/develop\0\nrefs/remotes/origin/develop\0\nrefs/remotes/origin/master\0\n").unwrap());
         assert_eq!(s.quick().unwrap().1.full_ref, "refs/remotes/origin/develop");
+    }
+    #[test]
+    fn quick_pair_falls_back_to_main_and_local() {
+        let mut s = Selection::default();
+        s.project = Some(project(1));
+        let g = s.begin_load();
+        s.complete(g, 1, parse_refs(b"refs/remotes/origin/develop\0\nrefs/remotes/origin/main\0\n").unwrap());
+        let (_p, src, tgt, use_local, remote_base) = s.quick_pair().unwrap();
+        assert_eq!(src.short, "develop");
+        assert_eq!(tgt.short, "main");
+        assert!(!use_local);
+        assert!(remote_base);
+
+        let g2 = s.begin_load();
+        s.complete(g2, 1, parse_refs(b"refs/heads/develop\0\nrefs/heads/main\0\n").unwrap());
+        let (_p2, src2, tgt2, use_local2, remote_base2) = s.quick_pair().unwrap();
+        assert_eq!(src2.short, "develop");
+        assert_eq!(tgt2.short, "main");
+        assert!(use_local2);
+        assert!(!remote_base2);
     }
     #[test]
     fn combo_view_lists_candidates_and_tracks_selection_index() {
