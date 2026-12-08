@@ -1,6 +1,8 @@
 //! GitFlow Manager 库入口：供集成测试与二进制共同使用。
 pub mod app;
 pub mod db;
+pub mod delete;
+mod delete_selection;
 pub mod diag;
 pub mod error;
 pub mod gate;

@@ -20,6 +20,9 @@ use std::time::Duration;
 
 slint::include_modules!();
 
+#[path = "delete_ui.rs"]
+mod delete_ui;
+
 #[derive(Clone)]
 struct LastMergeContext {
     tx_id: String,
@@ -1609,6 +1612,8 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         });
     }
 
+    let delete_controller = delete_ui::install(&ui, state.clone());
+
     // Dispatcher：轮询调度事件；更新 toast / busy。
     let ui_weak = ui.as_weak();
     let poll_state = state.clone();
@@ -1649,6 +1654,7 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
     });
 
     let run_res = ui.run();
+    delete_controller.cancel();
     drop(poll);
     if let Ok(mut s) = state.scheduler.lock() { s.shutdown(Duration::from_secs(2)); }
 

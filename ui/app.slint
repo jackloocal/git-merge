@@ -66,6 +66,26 @@ export struct BatchRowItem {
     detail: string,
 }
 
+// 批量删除独立模型，不复用批量合并的成员或分支选择。
+export struct DeleteProjectItem {
+    id: int,
+    name: string,
+    path: string,
+    selected: bool,
+    enabled: bool,
+    status: string,
+}
+
+export struct DeleteRowItem {
+    project: string,
+    ref-name: string,
+    old-oid: string,
+    endpoint: string,
+    status: string,
+    detail: string,
+    tone: string,
+}
+
 // 设计令牌（与 design/ui/02-主界面.html :root 一致）
 export global Theme {
     in property <color> bg-app: #141619;
@@ -516,13 +536,16 @@ component QuickActionCard inherits Rectangle {
 
 // 通用组合选择：单框搜索 + 右侧箭头。选中回显由外部 combo-text 控制；
 // 下拉面板由实例化处按页面结构放置（页级覆盖层或卡内展开），见 DropdownPanel。
+// 输入框内按回车 => accepted：实例化处据此展开下拉（只展开不收起）。
 // 注意：不用 PopupWindow（独立弹层窗口会抢走键盘焦点，连续输入/输入法会丢字符）。
 component ComboSelect inherits Rectangle {
     in-out property <string> combo-text;
     in property <bool> open;
+    in property <bool> enabled: true;
     in property <string> placeholder: "搜索…";
     callback query-edited(string);
     callback toggle-open();
+    callback accepted();
 
     height: 32px;
     vertical-stretch: 0;
@@ -531,8 +554,10 @@ component ComboSelect inherits Rectangle {
     border-width: 1px;
     border-color: input.has-focus || root.open ? Theme.acc : Theme.stroke;
     clip: true;
+    opacity: root.enabled ? 1.0 : 0.45;
 
     TouchArea {
+        enabled: root.enabled;
         clicked => { input.focus(); }
     }
 
@@ -558,6 +583,7 @@ component ComboSelect inherits Rectangle {
             }
 
             input := TextInput {
+                enabled: root.enabled;
                 x: 0px;
                 width: parent.width;
                 height: parent.height;
@@ -569,10 +595,12 @@ component ComboSelect inherits Rectangle {
                 selection-background-color: Theme.acc-solid;
                 selection-foreground-color: white;
                 edited => { root.query-edited(self.text); }
+                accepted => { root.accepted(); }
             }
         }
 
         if root.combo-text != "" : clear-ta := TouchArea {
+            enabled: root.enabled;
             width: 22px;
             height: parent.height;
             mouse-cursor: pointer;
@@ -607,6 +635,7 @@ component ComboSelect inherits Rectangle {
         }
 
         arrow-ta := TouchArea {
+            enabled: root.enabled;
             width: 26px;
             height: parent.height;
             mouse-cursor: pointer;
@@ -748,7 +777,6 @@ export component AppWindow inherits Window {
     in property <string> app-logs-dir: "";
     in property <string> app-renderer-active: "";
     in property <bool> folder-picker-open: false;
-    in-out property <string> input-delete-confirm: "";
     in-out property <string> project-search: "";
     in-out property <int> project-filter: 0; // 0=全部, 1=有效, 2=异常
     in-out property <string> branch-search: "";
@@ -804,6 +832,26 @@ export component AppWindow inherits Window {
     in property <bool> batch-can-freeze: false;
     in property <bool> batch-can-commit: false;
 
+    // 批量删除：输入、候选、冻结预检与执行结果均独立于合并页面。
+    in property <[DeleteProjectItem]> delete-projects: [];
+    in property <[DeleteRowItem]> delete-rows: [];
+    in property <[string]> delete-branch-options: [];
+    in property <[string]> delete-remote-options: [];
+    in property <int> delete-project-count: 0;
+    in property <int> delete-ready-count: 0;
+    in property <string> delete-status: "请先勾选项目，再选择待删除分支。";
+    in property <bool> delete-loading: false;
+    in property <bool> delete-running: false;
+    in property <bool> delete-can-review: false;
+    in property <bool> delete-can-execute: false;
+    in property <string> delete-selected-branch: "";
+    in-out property <int> delete-scope-index: 0;
+    in-out property <int> delete-remote-index: -1;
+    in-out property <string> delete-branch-text: "";
+    in-out property <bool> delete-branch-open: false;
+    in-out property <string> delete-confirm-text: "";
+    in-out property <bool> delete-confirm-open: false;
+
     // 合并结果与实时进度
     in property <bool> merge-running: false;
     in property <int> merge-progress-step: 0;
@@ -856,6 +904,17 @@ export component AppWindow inherits Window {
     callback batch-freeze();
     callback batch-commit();
     callback toggle-batch(int);
+    callback delete-toggle-project(int);
+    callback delete-select-all(bool);
+    callback delete-scope-changed(int);
+    callback delete-remote-chosen(int);
+    callback delete-query-changed(string);
+    callback delete-branch-chosen(int);
+    callback delete-refresh();
+    callback delete-preflight();
+    callback delete-execute();
+    callback delete-cancel();
+    callback delete-close-confirm();
     callback save-settings();
     callback open-logs-dir();
     callback cancel-op();
@@ -1718,6 +1777,7 @@ export component AppWindow inherits Window {
                                 placeholder: "搜索项目名称或路径…";
                                 query-edited(t) => { root.merge-project-query-changed(t); }
                                 toggle-open() => { root.merge-project-combo-open = !root.merge-project-combo-open; }
+                                accepted() => { root.merge-project-combo-open = true; }
                             }
                         }
 
@@ -1747,6 +1807,7 @@ export component AppWindow inherits Window {
                                                 placeholder: "搜索源分支…";
                                                 query-edited(t) => { root.merge-source-query-changed(t); }
                                                 toggle-open() => { root.merge-single-source-open = !root.merge-single-source-open; }
+                                                accepted() => { root.merge-single-source-open = true; }
                                             }
                                             if root.merge-single-source-open : DropdownPanel {
                                                 options: root.merge-single-source-options;
@@ -1779,6 +1840,7 @@ export component AppWindow inherits Window {
                                                 placeholder: "搜索目标分支…";
                                                 query-edited(t) => { root.merge-target-query-changed(t); }
                                                 toggle-open() => { root.merge-single-target-open = !root.merge-single-target-open; }
+                                                accepted() => { root.merge-single-target-open = true; }
                                             }
                                             if root.merge-single-target-open : DropdownPanel {
                                                 options: root.merge-single-target-options;
@@ -1958,6 +2020,7 @@ export component AppWindow inherits Window {
                                 placeholder: "搜索项目名称或路径…";
                                 query-edited(t) => { root.merge-project-query-changed(t); }
                                 toggle-open() => { root.merge-project-combo-open = !root.merge-project-combo-open; }
+                                accepted() => { root.merge-project-combo-open = true; }
                             }
                         }
 
@@ -2171,15 +2234,15 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // ==================== 09 批量删除（对标 09-batch-delete.png） ====================
+                    // ==================== 09 批量删除 ====================
                     if (root.active-page == Page.BatchDelete) : VerticalLayout {
                         vertical-stretch: 0;
                         spacing: 16px;
 
                         VerticalLayout {
-                            spacing: 2px;
+                            spacing: 4px;
                             Text { text: "批量删除分支"; color: Theme.t1; font-size: 20px; font-weight: 600; }
-                            Text { text: "先检查每个仓库及实际端点；预检判定与勾选范围分开。"; color: Theme.t3; font-size: 12px; }
+                            Text { text: "勾选项目 → 选择真实分支 → 检查各项目 → 确认删除"; color: Theme.t3; font-size: 12px; }
                         }
 
                         HorizontalLayout {
@@ -2188,55 +2251,196 @@ export component AppWindow inherits Window {
                             alignment: stretch;
 
                             Card {
-                                width: 340px;
+                                width: 300px;
                                 VerticalLayout {
                                     padding: 16px; spacing: 12px;
-                                    Text { text: "删除条件"; color: Theme.t1; font-size: 14px; font-weight: 600; }
-                                    VerticalLayout {
-                                        spacing: 4px;
-                                        FieldLabel { text: "分支名称（逐字匹配确认）"; }
-                                        LineEdit { text <=> root.input-delete-confirm; placeholder-text: "例如 feature/old-checkout"; }
+                                    HorizontalLayout {
+                                        Text { text: "1. 选择项目"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                        Badge { text: "已选 \{root.delete-project-count}"; tone: "info"; }
                                     }
-                                    GCheckBox { label: "删除本地分支（禁用）"; checked: false; enabled: false; }
-                                    Text { text: "普通仓库的已合并、未检出或引用 CAS 都不能证明外部排他；本地删除禁用。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
-                                    Callout {
-                                        tone: "err";
-                                        text: "远端删除仅允许已验证的仓库、实际端点及传输组合。当前服务端删除旧值语义证据集为空，一律门禁阻断。";
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        GButton { text: "全选有效项目"; kind: "ghost"; enabled: !root.busy && !root.delete-loading && !root.delete-running && root.delete-projects.length > 0; clicked => { root.delete-select-all(true); } }
+                                        GButton { text: "清空"; kind: "ghost"; enabled: !root.busy && !root.delete-loading && !root.delete-running && root.delete-project-count > 0; clicked => { root.delete-select-all(false); } }
                                     }
+                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
+                                    if root.delete-projects.length == 0 : Text {
+                                        text: "暂无项目，请先在「项目管理」添加仓库。";
+                                        color: Theme.t3; font-size: 12px; wrap: word-wrap;
+                                    }
+                                    if root.delete-projects.length > 0 : ListView {
+                                        height: min(340px, root.delete-projects.length * 64px);
+                                        vertical-stretch: 0;
+                                        horizontal-scrollbar-policy: always-off;
+                                        for p in root.delete-projects : Rectangle {
+                                            height: 64px;
+                                            background: p.selected ? rgba(76, 141, 255, 0.08) : transparent;
+                                            HorizontalLayout {
+                                                padding-left: 4px; padding-right: 8px; spacing: 10px;
+                                                VerticalLayout {
+                                                    width: 20px; alignment: center;
+                                                    GCheckBox {
+                                                        checked: p.selected;
+                                                        enabled: p.enabled && !root.busy && !root.delete-loading && !root.delete-running;
+                                                        toggled(_) => { root.delete-toggle-project(p.id); }
+                                                    }
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center; spacing: 3px; horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
+                                                    Text { text: p.name; color: p.enabled ? Theme.t1 : Theme.t3; font-size: 13px; font-weight: 600; min-width: 0px; overflow: elide; }
+                                                    Text { text: p.path; color: Theme.t3; font-size: 11px; min-width: 0px; overflow: elide; }
+                                                    if !p.enabled : Text { text: p.status; color: Theme.warn-fg; font-size: 11px; min-width: 0px; overflow: elide; }
+                                                }
+                                            }
+                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
+                                        }
+                                    }
+                                    Text { text: "分支列表会随所选项目更新；某个项目没有该分支时，会在检查结果中单独标明。"; color: Theme.t3; font-size: 12px; wrap: word-wrap; }
                                     Rectangle { vertical-stretch: 1; }
                                 }
                             }
 
                             Card {
-                                horizontal-stretch: 1;
+                                horizontal-stretch: 1; min-width: 0px;
                                 VerticalLayout {
                                     padding: 16px; spacing: 12px;
-                                    HorizontalLayout {
-                                        vertical-stretch: 0;
-                                        Text { text: "冻结预检快照"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
-                                        Badge { text: "\{root.projects.length} 个项目 · 本地可删 0"; tone: "mut"; }
-                                    }
-                                    Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
-                                    for p in root.projects: Rectangle {
-                                        height: 44px;
-                                        vertical-stretch: 0;
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            VerticalLayout {
-                                                horizontal-stretch: 2; alignment: center;
-                                                Text { text: p.name; color: Theme.t1; font-weight: 600; font-size: 13px; overflow: elide; }
-                                                Text { text: p.path; color: Theme.t3; font-size: 11px; overflow: elide; }
-                                            }
-                                            VerticalLayout { width: 110px; alignment: center; HorizontalLayout { alignment: start; Badge { text: "无排他 · 禁用"; tone: "mut"; } } }
-                                            VerticalLayout { width: 120px; alignment: center; HorizontalLayout { alignment: start; Badge { text: "远端门禁阻断"; tone: "warn"; } } }
+                                    Text { text: "2. 选择待删除分支"; color: Theme.t1; font-size: 14px; font-weight: 600; }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        FieldLabel { text: "删除范围"; }
+                                        ComboBox {
+                                            model: ["本地分支", "远端分支"];
+                                            current-index: root.delete-scope-index;
+                                            enabled: !root.busy && !root.delete-loading && !root.delete-running;
+                                            selected => { root.delete-scope-changed(self.current-index); }
                                         }
-                                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
                                     }
-                                    if (root.projects.length == 0) : Text { text: "尚未添加项目；请先前往「项目管理」添加仓库。"; color: Theme.t3; font-size: 12px; }
-                                    Rectangle { vertical-stretch: 1; }
+                                    if root.delete-scope-index == 1 : VerticalLayout {
+                                        spacing: 6px;
+                                        FieldLabel { text: "远端名称"; }
+                                        ComboBox {
+                                            model: root.delete-remote-options;
+                                            current-index: root.delete-remote-index;
+                                            enabled: !root.busy && !root.delete-loading && !root.delete-running && root.delete-remote-options.length > 0;
+                                            selected => { root.delete-remote-chosen(self.current-index); }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        FieldLabel { text: "分支名称（从实际分支中选择）"; }
+                                        ComboSelect {
+                                            combo-text <=> root.delete-branch-text;
+                                            open: root.delete-branch-open;
+                                            enabled: !root.busy && !root.delete-loading && !root.delete-running && root.delete-project-count > 0;
+                                            placeholder: root.delete-project-count == 0 ? "请先勾选项目" : "搜索或下拉选择分支…";
+                                            query-edited(t) => { root.delete-query-changed(t); }
+                                            toggle-open() => { root.delete-branch-open = !root.delete-branch-open; }
+                                            accepted() => { root.delete-branch-open = true; }
+                                        }
+                                        if root.delete-branch-open && !root.delete-running && !root.delete-loading && !root.busy : DropdownPanel {
+                                            options: root.delete-branch-options;
+                                            empty-text: "没有匹配分支，可刷新后重试";
+                                            chosen(i) => { root.delete-branch-open = false; root.delete-branch-chosen(i); }
+                                        }
+                                        Text {
+                                            text: root.delete-selected-branch == "" ? "输入仅用于搜索，请从下拉列表选择分支。" : "已选分支：" + root.delete-selected-branch;
+                                            color: root.delete-selected-branch == "" ? Theme.t3 : Theme.info-fg;
+                                            font-size: 12px; wrap: word-wrap;
+                                        }
+                                    }
+                                    Callout {
+                                        tone: "info";
+                                        text: root.delete-scope-index == 0
+                                            ? "仅删除未检出且已合并的分支；main / master / develop 等保护分支不可删除。执行期间请勿在外部工具切换分支或变更 Worktree。"
+                                            : "仅删除所选远端分支。执行前核对旧提交；远端分支已变化时拒绝删除，本地分支不受影响。";
+                                    }
+                                    Text { text: root.delete-status; color: Theme.t2; font-size: 12px; wrap: word-wrap; }
                                     HorizontalLayout {
+                                        spacing: 8px;
+                                        GButton { text: root.delete-loading ? "加载中…" : "刷新分支"; icon: "refresh"; enabled: !root.busy && !root.delete-loading && !root.delete-running && root.delete-project-count > 0; clicked => { root.delete-refresh(); } }
                                         Rectangle { horizontal-stretch: 1; }
-                                        GButton { text: "删除远端分支（门禁阻断）"; kind: "danger"; icon: "trash"; enabled: false; }
+                                        GButton { text: "检查所选分支"; kind: "pri"; icon: "shield"; enabled: !root.busy && !root.delete-loading && !root.delete-running && root.delete-project-count > 0 && root.delete-selected-branch != ""; clicked => { root.delete-preflight(); } }
+                                    }
+                                }
+                            }
+                        }
+
+                        Card {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: 16px; spacing: 12px;
+                                HorizontalLayout {
+                                    Text { text: "3. 检查与执行结果"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                    Badge { text: "\{root.delete-ready-count} 个可删除"; tone: root.delete-ready-count > 0 ? "warn" : "mut"; }
+                                }
+                                if root.delete-rows.length == 0 : Text {
+                                    text: root.delete-loading ? "正在读取各项目的实际分支，请稍候…" : "选择分支并点击「检查所选分支」，这里将列出各项目的分支、提交和检查结果。";
+                                    color: Theme.t3; font-size: 12px; wrap: word-wrap;
+                                }
+                                if root.delete-rows.length > 0 : ListView {
+                                    height: min(360px, root.delete-rows.length * 144px);
+                                    vertical-stretch: 0;
+                                    horizontal-scrollbar-policy: always-off;
+                                    for r in root.delete-rows : Rectangle {
+                                        height: max(128px, delete-row-content.preferred-height);
+                                        delete-row-content := VerticalLayout {
+                                            padding-top: 12px; padding-bottom: 12px; padding-right: 10px; spacing: 5px;
+                                            HorizontalLayout {
+                                                Text { text: r.project; color: Theme.t1; font-size: 13px; font-weight: 600; horizontal-stretch: 1; min-width: 0px; overflow: elide; vertical-alignment: center; }
+                                                Badge { text: r.status; tone: r.tone; }
+                                            }
+                                            Text { text: r.ref-name == "" ? "分支：—" : r.ref-name; color: Theme.t2; font-size: 12px; min-width: 0px; wrap: word-wrap; }
+                                            Text { text: r.old-oid == "" ? "预检提交：—" : "预检提交：" + r.old-oid; color: Theme.t3; font-size: 11px; min-width: 0px; wrap: word-wrap; }
+                                            if r.endpoint != "" : Text { text: "端点：" + r.endpoint; color: Theme.t3; font-size: 11px; min-width: 0px; wrap: word-wrap; }
+                                            Text { text: r.detail; color: r.tone == "err" ? Theme.err-fg : Theme.t2; font-size: 12px; wrap: word-wrap; }
+                                            Rectangle { height: 1px; background: Theme.stroke-sub; }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if root.delete-running : Text { text: "正在逐项删除；停止后会保留已完成结果。"; color: Theme.warn-fg; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if root.delete-running || root.delete-loading : GButton { text: root.delete-running ? "停止后续删除" : "取消加载 / 预检"; clicked => { root.delete-cancel(); } }
+                                    if !root.delete-running : GButton {
+                                        text: "审阅并确认删除"; kind: "danger"; icon: "trash";
+                                        enabled: root.delete-can-review && !root.busy && !root.delete-loading && root.delete-ready-count > 0;
+                                        clicked => { root.delete-confirm-text = ""; root.delete-confirm-open = true; }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.delete-confirm-open : Card {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                padding: 16px; spacing: 12px;
+                                HorizontalLayout {
+                                    VerticalLayout { alignment: center; Icon { name: "trash"; tint: Theme.err-fg; size: 18px; } }
+                                    Text { text: "确认删除分支"; color: Theme.err-fg; font-size: 15px; font-weight: 600; horizontal-stretch: 1; }
+                                }
+                                Text {
+                                    text: "将从 " + root.delete-ready-count + " 个检查通过的项目中删除" + (root.delete-scope-index == 0 ? "本地" : "远端") + "分支「" + root.delete-selected-branch + "」。请核对上方完整分支、预检提交及端点。未通过检查的项目会跳过。";
+                                    color: Theme.t1; font-size: 13px; wrap: word-wrap;
+                                }
+                                Text { text: "删除不会自动回滚。执行中若出现失败或结果未知，将停止后续删除。"; color: Theme.warn-fg; font-size: 12px; wrap: word-wrap; }
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    FieldLabel { text: "请输入完整分支名称以确认：" + root.delete-selected-branch; }
+                                    LineEdit {
+                                        text <=> root.delete-confirm-text;
+                                        placeholder-text: "逐字输入上方分支名称";
+                                        enabled: !root.busy && !root.delete-loading && !root.delete-running;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: root.delete-confirm-text != "" && root.delete-confirm-text != root.delete-selected-branch ? "分支名称不匹配" : ""; color: Theme.err-fg; font-size: 12px; horizontal-stretch: 1; vertical-alignment: center; }
+                                    GButton { text: "取消"; enabled: !root.busy && !root.delete-loading && !root.delete-running; clicked => { root.delete-close-confirm(); } }
+                                    GButton {
+                                        text: root.delete-running ? "正在删除…" : "确认删除 \{root.delete-ready-count} 项"; kind: "danger"; icon: "trash";
+                                        enabled: root.delete-can-execute && root.delete-can-review && !root.busy && !root.delete-loading && !root.delete-running && root.delete-ready-count > 0 && root.delete-selected-branch != "" && root.delete-confirm-text == root.delete-selected-branch;
+                                        clicked => { root.delete-execute(); }
                                     }
                                 }
                             }
