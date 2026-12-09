@@ -1,7 +1,8 @@
-//! Stable identities and generation-scoped candidates for single-project merge UI.
+//! Stable identities and generation-scoped branch candidates for merge pages.
 use crate::error::{GfmError, Result};
 use crate::git::GitRunner;
 use crate::process::STD_TIMEOUT_LOCAL;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -66,6 +67,58 @@ pub(crate) fn read_candidates(git: &GitRunner, path: &Path) -> Result<Vec<Candid
     parse_refs(&out.stdout)
 }
 
+pub(crate) fn common_refs(lists: impl IntoIterator<Item = Vec<Candidate>>) -> Vec<Candidate> {
+    let mut lists = lists.into_iter();
+    let mut common = lists.next().unwrap_or_default();
+    for refs in lists {
+        let present: HashSet<_> = refs.into_iter().map(|r| r.full_ref).collect();
+        common.retain(|r| present.contains(&r.full_ref));
+    }
+    common
+}
+
+#[derive(Default)]
+pub(crate) struct BatchSelection {
+    pub members: Vec<ProjectChoice>,
+    refs: Vec<Candidate>,
+    generation: u64,
+    pub source: Option<Candidate>,
+    pub target: Option<Candidate>,
+}
+
+impl BatchSelection {
+    pub fn begin_load(&mut self, members: Vec<ProjectChoice>) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.members = members;
+        self.refs.clear();
+        self.source = None;
+        self.target = None;
+        self.generation
+    }
+
+    pub fn complete(&mut self, generation: u64, refs: Vec<Candidate>) -> bool {
+        if self.generation != generation { return false; }
+        self.refs = refs;
+        true
+    }
+
+    pub fn matches(&self, kind: RefKind, query: &str) -> Vec<Candidate> {
+        let query = query.trim().to_lowercase();
+        self.refs.iter().filter(|r| r.kind == kind && r.short.to_lowercase().contains(&query))
+            .cloned().collect()
+    }
+
+    pub fn selected(&self, source_kind: RefKind, target_kind: RefKind) -> Option<(&str, &str)> {
+        let source = self.source.as_ref()?;
+        let target = self.target.as_ref()?;
+        if source.kind != source_kind || target.kind != target_kind || source.short == target.short
+            || !self.refs.contains(source) || !self.refs.contains(target) {
+            return None;
+        }
+        Some((&source.short, &target.short))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Selection {
     pub project: Option<ProjectChoice>,
@@ -75,10 +128,6 @@ pub(crate) struct Selection {
     pub target_matches: Vec<Candidate>,
     pub source: Option<Candidate>,
     pub target: Option<Candidate>,
-    pub batch_source_matches: Vec<Candidate>,
-    pub batch_target_matches: Vec<Candidate>,
-    pub batch_source: Option<Candidate>,
-    pub batch_target: Option<Candidate>,
     pub generation: u64,
     pub accepted_generation: Option<u64>,
     pub result_generation: u64,
@@ -91,8 +140,7 @@ impl Selection {
         self.accepted_generation = None;
         self.refs.clear(); self.source_matches.clear(); self.target_matches.clear();
         self.source = None; self.target = None;
-        self.batch_source_matches.clear(); self.batch_target_matches.clear();
-        self.batch_source = None; self.batch_target = None; self.loading = true;
+        self.loading = true;
         self.invalidate_result();
         self.generation
     }
@@ -116,7 +164,8 @@ impl Selection {
         let tq = target_query.trim().to_lowercase();
         self.source_matches = self.refs.iter().filter(|r| r.kind == if local_source { RefKind::Local } else { RefKind::Origin } && r.short.to_lowercase().contains(&sq)).cloned().collect();
         self.target_matches = self.refs.iter().filter(|r| r.kind == if remote_target { RefKind::Origin } else { RefKind::Local } && r.short.to_lowercase().contains(&tq)).cloned().collect();
-        self.source = None; self.target = None;
+        self.source.take_if(|r| !self.source_matches.contains(r));
+        self.target.take_if(|r| !self.target_matches.contains(r));
         self.invalidate_result();
     }
     pub fn selected(&self, source_index: i32, target_index: i32, local: bool, remote: bool) -> Option<(ProjectChoice, Candidate, Candidate)> {
@@ -158,26 +207,32 @@ impl Selection {
         }
         None
     }
-    /// 组合框视图：不带占位项的候选标签 + 已选项的 0 基索引（未选 → -1）。
-    /// 不修改任何已选状态——供选中回显后在「清空过滤词」与「保留已选」之间保持一致。
-    pub fn combo_view(&self, local_source: bool, remote_target: bool) -> (Vec<String>, Vec<String>, i32, i32) {
-        let src_kind = if local_source { RefKind::Local } else { RefKind::Origin };
-        let tgt_kind = if remote_target { RefKind::Origin } else { RefKind::Local };
-        let source: Vec<Candidate> = self.refs.iter().filter(|r| r.kind == src_kind).cloned().collect();
-        let target: Vec<Candidate> = self.refs.iter().filter(|r| r.kind == tgt_kind).cloned().collect();
-        let idx = |list: &[Candidate], cur: Option<&Candidate>| {
-            cur.and_then(|c| list.iter().position(|r| r == c)).map(|i| i as i32).unwrap_or(-1)
-        };
-        let so = source.iter().map(|r| r.label()).collect();
-        let to = target.iter().map(|r| r.label()).collect();
-        (so, to, idx(&source, self.source.as_ref()), idx(&target, self.target.as_ref()))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn project(id: i64) -> ProjectChoice { ProjectChoice { id, name: "same".into(), path: format!("C:/{id}") } }
+
+    #[test]
+    fn batch_uses_common_typed_refs_and_rejects_old_membership_results() {
+        let mut batch = BatchSelection::default();
+        let old = batch.begin_load(vec![project(9)]);
+        let current = batch.begin_load(vec![project(1), project(2)]);
+        assert!(!batch.complete(old, vec![]));
+        let first = parse_refs(b"refs/heads/feature/topic\0\nrefs/remotes/origin/feature/topic\0\nrefs/remotes/origin/main\0\nrefs/remotes/origin/master\0\n").unwrap();
+        let second = parse_refs(b"refs/heads/feature/topic\0\nrefs/remotes/origin/feature/topic\0\nrefs/remotes/origin/main\0\nrefs/remotes/origin/Feature/topic\0\n").unwrap();
+        assert!(batch.complete(current, common_refs([first, second])));
+        assert_eq!(batch.matches(RefKind::Origin, " FEATURE/ ").len(), 1);
+        assert_eq!(batch.matches(RefKind::Origin, "").len(), 2);
+        assert_eq!(batch.matches(RefKind::Local, "").len(), 1);
+        batch.source = batch.matches(RefKind::Origin, "feature/").first().cloned();
+        batch.target = batch.matches(RefKind::Origin, "main").first().cloned();
+        assert_eq!(batch.selected(RefKind::Origin, RefKind::Origin), Some(("feature/topic", "main")));
+        assert_eq!(batch.selected(RefKind::Local, RefKind::Origin), None);
+        batch.begin_load(vec![project(2)]);
+        assert_eq!(batch.selected(RefKind::Origin, RefKind::Origin), None);
+    }
     #[test]
     fn refs_are_typed_and_symbolic_refs_are_excluded() {
         let refs = parse_refs(b"refs/heads/origin/topic\0\nrefs/remotes/origin/topic\0\nrefs/remotes/origin/HEAD\0refs/remotes/origin/main\nrefs/remotes/other/topic\0\n").unwrap();
@@ -240,22 +295,18 @@ mod tests {
         assert!(!remote_base2);
     }
     #[test]
-    fn combo_view_lists_candidates_and_tracks_selection_index() {
+    fn clearing_search_reindexes_chosen_branch_without_losing_other_selection() {
         let mut s = Selection::default(); s.project = Some(project(1)); let g = s.begin_load();
         s.complete(g, 1, parse_refs(
             b"refs/heads/main\0\nrefs/heads/topic\0\nrefs/remotes/origin/main\0\nrefs/remotes/origin/master\0\n").unwrap());
-        let (src, tgt, si, ti) = s.combo_view(true, true);
-        assert_eq!(src, vec!["main  (本地)", "topic  (本地)"]);
-        assert_eq!(tgt, vec!["main  (origin)", "master  (origin)"]);
-        assert_eq!((si, ti), (-1, -1));
-        s.filter_branches(true, true, "", "");
+        s.filter_branches(true, true, "topic", "");
         s.source = s.source_matches.first().cloned();
-        s.target = s.target_matches.get(1).cloned();
-        let (src2, _tgt2, si2, ti2) = s.combo_view(true, true);
-        assert_eq!(src2.len(), 2);
-        assert_eq!((si2, ti2), (0, 1));
-        // combo_view 不清空已选：selected() 依旧可按索引结算
-        assert!(s.selected(0, 1, true, true).is_some());
+        s.filter_branches(true, true, "", "master");
+        assert_eq!(s.source.as_ref().unwrap().short, "topic");
+        s.target = s.target_matches.first().cloned();
+        s.filter_branches(true, true, "", "");
+        let (_, source, target) = s.selected(1, 1, true, true).unwrap();
+        assert_eq!((source.short.as_str(), target.short.as_str()), ("topic", "master"));
     }
     #[test]
     fn fail_clears_loading_and_result_generation_tracks_changes() {

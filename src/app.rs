@@ -7,7 +7,7 @@ use crate::diag;
 use crate::error::{GfmError, Result, redact};
 use crate::git::{self, GitRunner};
 use crate::merge::{Baseline, BatchCandidate, BatchEngine, BatchSpec, ExecuteMergeResult, LocalApplyMode, MergeEngine, MergeProgress, MergeRequest, PushRequest, PushStatus, ZERO_OID};
-use crate::merge_selection::{self, ProjectChoice, Selection};
+use crate::merge_selection::{self, BatchSelection, ProjectChoice, RefKind, Selection};
 use crate::native_window::{self, FolderPurpose, RendererPreference, SelectedRenderer};
 use crate::sched::{Job, JobId, JobOutcome, RepoKey, Scheduler};
 use crate::service;
@@ -48,6 +48,7 @@ pub struct AppState {
     pub inflight: AtomicUsize,
     pub batch: Mutex<Option<String>>,
     pub batch_selected: Mutex<HashSet<i64>>,
+    batch_selection: Mutex<BatchSelection>,
     pub branches_cache: Mutex<Vec<crate::model::BranchRow>>,
     merge_selection: Mutex<Selection>,
     last_merge: Mutex<Option<LastMergeContext>>,
@@ -200,13 +201,13 @@ fn reload_projects(ui: &AppWindow, st: &Arc<AppState>) {
     let selected = {
         let mut g = st.batch_selected.lock().unwrap();
         g.retain(|id| valid_ids.contains(id));
-        ui.set_batch_project_count(g.len() as i32);
         g.clone()
     };
     let valid_cnt = valid_ids.len() as i32;
     let invalid_cnt = (views.len() as i32) - valid_cnt;
     let items: Vec<ProjectItem> = views.iter().map(|v| to_project_item(v, &selected)).collect();
     ui.set_projects(slint::ModelRc::new(VecModel::from(items)));
+    publish_batch_projects(ui, st);
     ui.set_valid_project_count(valid_cnt);
     ui.set_invalid_project_count(invalid_cnt);
 
@@ -250,6 +251,7 @@ fn reload_projects(ui: &AppWindow, st: &Arc<AppState>) {
     ui.set_tx_count(txs.iter().filter(|t| t.2 != "Closed" || t.6 != "Clean").count() as i32);
     ui.set_op_count(txs.len() as i32);
     apply_project_filter(ui, &views, &selected);
+    submit_batch_options(st, ui, false);
 }
 
 fn sync_selected_project_props(ui: &AppWindow, v: &crate::db::ProjectView) {
@@ -409,17 +411,21 @@ fn refresh_merge_project_matches(ui: &AppWindow, st: &AppState, views: &[crate::
 }
 
 fn publish_merge_candidates(ui: &AppWindow, st: &AppState) {
-    let (source, target) = {
+    let (source, target, source_index, target_index) = {
         let mut s = st.merge_selection.lock().unwrap();
         s.filter_branches(ui.get_merge_local_source(), ui.get_merge_remote_baseline(),
             ui.get_merge_source_query().as_str(), ui.get_merge_target_query().as_str());
-        // 候选列表不带占位项；filter_branches 已清空已选，索引回到未选哨兵 -1。
-        let source: Vec<SharedString> = s.source_matches.iter().map(|r| SharedString::from(r.label())).collect();
-        let target: Vec<SharedString> = s.target_matches.iter().map(|r| SharedString::from(r.label())).collect();
-        (source, target)
+        let view = |matches: &[merge_selection::Candidate], selected| {
+            let index = matches.iter().position(|r| Some(r) == selected).map_or(-1, |i| i as i32);
+            let labels = matches.iter().map(|r| SharedString::from(r.label())).collect::<Vec<_>>();
+            (labels, index)
+        };
+        let (source, source_index) = view(&s.source_matches, s.source.as_ref());
+        let (target, target_index) = view(&s.target_matches, s.target.as_ref());
+        (source, target, source_index, target_index)
     };
-    ui.set_merge_single_source_index(-1);
-    ui.set_merge_single_target_index(-1);
+    ui.set_merge_single_source_index(source_index);
+    ui.set_merge_single_target_index(target_index);
     ui.set_merge_single_source_options(slint::ModelRc::new(VecModel::from(source)));
     ui.set_merge_single_target_options(slint::ModelRc::new(VecModel::from(target)));
     ui.set_result_visible(false);
@@ -450,36 +456,131 @@ fn sync_quick_preset_props(ui: &AppWindow, st: &AppState) {
     }
 }
 
-/// 重建单模式分支组合框：候选按当前源/目标类型全量给出（不带占位项），
-/// 已选项保留并回填 0 基索引。不触碰 merge-source-query / merge-target-query。
-fn publish_branch_combo_state(ui: &AppWindow, st: &AppState) {
-    let (source, target, src_idx, tgt_idx) = st.merge_selection.lock().unwrap()
-        .combo_view(ui.get_merge_local_source(), ui.get_merge_remote_baseline());
-    ui.set_merge_single_source_options(slint::ModelRc::new(VecModel::from(
-        source.into_iter().map(SharedString::from).collect::<Vec<_>>())));
-    ui.set_merge_single_target_options(slint::ModelRc::new(VecModel::from(
-        target.into_iter().map(SharedString::from).collect::<Vec<_>>())));
-    ui.set_merge_single_source_index(src_idx);
-    ui.set_merge_single_target_index(tgt_idx);
+fn publish_batch_projects(ui: &AppWindow, st: &AppState) {
+    let selected = st.batch_selected.lock().unwrap().clone();
+    let only_selected = ui.get_batch_only_selected();
+    // 「仅看已选」用于核对完整成员列表，忽略之前的搜索词。
+    let query = ui.get_batch_project_search().trim().to_lowercase();
+    let items: Vec<_> = ui.get_projects().iter().filter_map(|mut p| {
+        p.batch_selected = selected.contains(&i64::from(p.id));
+        let visible = if only_selected { p.batch_selected } else {
+            p.name.to_lowercase().contains(&query) || p.path.to_lowercase().contains(&query)
+                || p.branch.to_lowercase().contains(&query)
+        };
+        visible.then_some(p)
+    }).collect();
+    ui.set_batch_project_count(selected.len() as i32);
+    ui.set_batch_projects(slint::ModelRc::new(VecModel::from(items)));
+}
+
+fn batch_ref_kinds(ui: &AppWindow) -> (RefKind, RefKind) {
+    (if ui.get_batch_local_source() { RefKind::Local } else { RefKind::Origin },
+     if ui.get_batch_remote_baseline() { RefKind::Origin } else { RefKind::Local })
 }
 
 fn publish_batch_candidates(ui: &AppWindow, st: &AppState) {
-    let (source, target) = {
-        let mut s = st.merge_selection.lock().unwrap();
-        let source_kind = if ui.get_merge_local_source() { merge_selection::RefKind::Local } else { merge_selection::RefKind::Origin };
-        let target_kind = if ui.get_merge_remote_baseline() { merge_selection::RefKind::Origin } else { merge_selection::RefKind::Local };
-        s.batch_source_matches = s.refs.iter().filter(|r| r.kind == source_kind).cloned().collect();
-        s.batch_target_matches = s.refs.iter().filter(|r| r.kind == target_kind).cloned().collect();
-        s.batch_source = None; s.batch_target = None;
-        let mut source = vec![SharedString::from("请选择源分支…")];
-        let mut target = vec![SharedString::from("请选择目标分支…")];
-        source.extend(s.batch_source_matches.iter().map(|r| SharedString::from(r.label())));
-        target.extend(s.batch_target_matches.iter().map(|r| SharedString::from(r.label())));
-        (source, target)
+    let (source_kind, target_kind) = batch_ref_kinds(ui);
+    let batch = st.batch_selection.lock().unwrap();
+    let labels = |kind, query: &str| {
+        batch.matches(kind, query).iter().map(|r| SharedString::from(r.label())).collect::<Vec<_>>()
     };
-    ui.set_merge_source_index(0); ui.set_merge_target_index(0);
-    ui.set_source_options(slint::ModelRc::new(VecModel::from(source)));
-    ui.set_target_options(slint::ModelRc::new(VecModel::from(target)));
+    let source = labels(source_kind, ui.get_batch_source_query().as_str());
+    let target = labels(target_kind, ui.get_batch_target_query().as_str());
+    let same_branch = batch.source.as_ref().zip(batch.target.as_ref())
+        .is_some_and(|(source, target)| source.short == target.short);
+    ui.set_batch_source_options(slint::ModelRc::new(VecModel::from(source)));
+    ui.set_batch_target_options(slint::ModelRc::new(VecModel::from(target)));
+    ui.set_batch_same_branch(same_branch);
+    ui.set_batch_has_pair(batch.selected(source_kind, target_kind).is_some());
+}
+
+fn reset_batch_fields(ui: &AppWindow) {
+    ui.set_batch_source_query(SharedString::default());
+    ui.set_batch_target_query(SharedString::default());
+    ui.set_batch_source_text(SharedString::default());
+    ui.set_batch_target_text(SharedString::default());
+    ui.set_batch_source_open(false);
+    ui.set_batch_target_open(false);
+}
+
+fn edit_batch_branch(ui: &AppWindow, st: &AppState, source: bool, query: SharedString) {
+    if source {
+        st.batch_selection.lock().unwrap().source = None;
+        ui.set_batch_source_query(query);
+    } else {
+        st.batch_selection.lock().unwrap().target = None;
+        ui.set_batch_target_query(query);
+    }
+    publish_batch_candidates(ui, st);
+}
+
+fn choose_batch_branch(ui: &AppWindow, st: &AppState, source: bool, index: i32) {
+    let Ok(index) = usize::try_from(index) else { return };
+    let (source_kind, target_kind) = batch_ref_kinds(ui);
+    let mut batch = st.batch_selection.lock().unwrap();
+    if source {
+        batch.source = batch.matches(source_kind, ui.get_batch_source_query().as_str()).into_iter().nth(index);
+        ui.set_batch_source_text(batch.source.as_ref().map(|r| r.label().into()).unwrap_or_default());
+        ui.set_batch_source_query(SharedString::default());
+    } else {
+        batch.target = batch.matches(target_kind, ui.get_batch_target_query().as_str()).into_iter().nth(index);
+        ui.set_batch_target_text(batch.target.as_ref().map(|r| r.label().into()).unwrap_or_default());
+        ui.set_batch_target_query(SharedString::default());
+    }
+    drop(batch);
+    publish_batch_candidates(ui, st);
+}
+
+fn submit_batch_options(st: &Arc<AppState>, ui: &AppWindow, force: bool) {
+    let selected = st.batch_selected.lock().unwrap().clone();
+    let members: Vec<_> = ui.get_projects().iter().filter(|p| selected.contains(&i64::from(p.id)))
+        .map(|p| ProjectChoice { id: i64::from(p.id), name: p.name.to_string(), path: p.path.to_string() })
+        .collect();
+    let generation = {
+        let mut batch = st.batch_selection.lock().unwrap();
+        if !force && batch.members == members { return; }
+        batch.begin_load(members.clone())
+    };
+    reset_batch_fields(ui);
+    publish_batch_candidates(ui, st);
+    ui.set_batch_options_loading(!members.is_empty());
+    if members.is_empty() {
+        ui.set_batch_options_status("勾选项目后加载共同分支。".into());
+        return;
+    }
+
+    ui.set_batch_options_status("正在读取已选项目的分支…".into());
+    let st_job = st.clone();
+    let weak = ui.as_weak();
+    let queued = submit(st.clone(), ui, "batch-options", None, move |cancel| {
+        let result = (|| {
+            let g = st_job.git.lock().map_err(|_| GfmError::Invariant("git mutex poisoned"))?;
+            let git = g.as_ref().ok_or_else(|| GfmError::GitEnv("Git 未检测".into()))?;
+            let mut lists = Vec::with_capacity(members.len());
+            for member in members {
+                if cancel.load(Ordering::Relaxed) { return Err(GfmError::Cancelled); }
+                lists.push(merge_selection::read_candidates(git, std::path::Path::new(&member.path))
+                    .map_err(|e| GfmError::Config(format!("{}：{e}", member.label())))?);
+            }
+            Ok(merge_selection::common_refs(lists))
+        })();
+        slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let (refs, status) = match result {
+                Ok(refs) => (refs, "候选分支须同时存在于所有已选项目。远端选项读取 origin 跟踪分支。".into()),
+                Err(e) => (Vec::new(), format!("加载共同分支失败：{e}")),
+            };
+            if !st_job.batch_selection.lock().unwrap().complete(generation, refs) { return; }
+            ui.set_batch_options_loading(false);
+            ui.set_batch_options_status(status.into());
+            publish_batch_candidates(&ui, &st_job);
+        }).ok();
+        Ok(String::new())
+    });
+    if !queued {
+        ui.set_batch_options_loading(false);
+        ui.set_batch_options_status("分支加载未入队，请刷新分支。".into());
+    }
 }
 
 /// Selection and publication are keyed by project ID and a monotonically changing generation.
@@ -490,8 +591,13 @@ fn submit_merge_options(st: &Arc<AppState>, ui: &AppWindow) {
         let generation = s.begin_load();
         (project, generation)
     };
+    ui.set_merge_source_query(SharedString::default());
+    ui.set_merge_target_query(SharedString::default());
+    ui.set_merge_single_source_combo_text(SharedString::default());
+    ui.set_merge_single_target_combo_text(SharedString::default());
+    ui.set_merge_single_source_open(false);
+    ui.set_merge_single_target_open(false);
     publish_merge_candidates(ui, st);
-    publish_batch_candidates(ui, st);
     let Some(project) = project else {
         st.merge_selection.lock().unwrap().loading = false;
         ui.set_merge_options_loading(false);
@@ -532,7 +638,6 @@ fn submit_merge_options(st: &Arc<AppState>, ui: &AppWindow) {
                             format!("已加载 本地 {local_cnt} / origin {origin_cnt} 个分支；请选择源和目标分支。")
                         }
                     };
-                    publish_batch_candidates(&ui, &st_job);
                     publish_merge_candidates(&ui, &st_job);
                     ui.set_merge_options_loading(false);
                     ui.set_merge_options_status(SharedString::from(status_msg));
@@ -816,6 +921,7 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         inflight: AtomicUsize::new(0),
         batch: Mutex::new(None),
         batch_selected: Mutex::new(HashSet::new()),
+        batch_selection: Mutex::new(BatchSelection::default()),
         branches_cache: Mutex::new(Vec::new()),
         merge_selection: Mutex::new(Selection::default()),
         last_merge: Mutex::new(None),
@@ -824,6 +930,7 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
     });
 
     ui.set_input_git_path(SharedString::from(saved_git_path));
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_app_data_dir(SharedString::from(data_dir.to_string_lossy().into_owned()));
     ui.set_app_logs_dir(SharedString::from(logs_dir.to_string_lossy().into_owned()));
     ui.set_app_renderer_active(SharedString::from(format!(
@@ -888,6 +995,9 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
                         if caps.fast { s.push_str(" · 合并引擎可用"); } else { s.push_str(" · 合并引擎不可用"); }
                         ui.set_git_ok(caps.fast);
                         ui.set_git_version(SharedString::from(s));
+                        if ui.get_batch_project_count() > 0 {
+                            submit_batch_options(&st, &ui, true);
+                        }
                     }
                     Err(e) => {
                         ui.set_git_ok(false);
@@ -957,13 +1067,21 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
     {
         let st = state.clone(); let weak = ui.as_weak();
         ui.on_merge_source_query_changed(move |query| {
-            if let Some(ui) = weak.upgrade() { ui.set_merge_source_query(query); publish_merge_candidates(&ui, &st); }
+            if let Some(ui) = weak.upgrade() {
+                st.merge_selection.lock().unwrap().source = None;
+                ui.set_merge_source_query(query);
+                publish_merge_candidates(&ui, &st);
+            }
         });
     }
     {
         let st = state.clone(); let weak = ui.as_weak();
         ui.on_merge_target_query_changed(move |query| {
-            if let Some(ui) = weak.upgrade() { ui.set_merge_target_query(query); publish_merge_candidates(&ui, &st); }
+            if let Some(ui) = weak.upgrade() {
+                st.merge_selection.lock().unwrap().target = None;
+                ui.set_merge_target_query(query);
+                publish_merge_candidates(&ui, &st);
+            }
         });
     }
     {
@@ -973,8 +1091,14 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
                 // 源/目标类型翻转后旧回显失效：清空回显，由重发布的候选列表重新选择。
                 ui.set_merge_single_source_combo_text(SharedString::default());
                 ui.set_merge_single_target_combo_text(SharedString::default());
+                ui.set_merge_source_query(SharedString::default());
+                ui.set_merge_target_query(SharedString::default());
+                {
+                    let mut selection = st.merge_selection.lock().unwrap();
+                    selection.source = None;
+                    selection.target = None;
+                }
                 publish_merge_candidates(&ui, &st);
-                publish_batch_candidates(&ui, &st);
             }
         });
     }
@@ -984,18 +1108,13 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
             if let Some(ui) = weak.upgrade() {
                 {
                     let mut s = st.merge_selection.lock().unwrap();
-                    s.source = usize::try_from(index.max(0)).ok().and_then(|i| s.source_matches.get(i).cloned());
-                    s.invalidate_result();
+                    s.source = usize::try_from(index).ok().and_then(|i| s.source_matches.get(i).cloned());
                 }
-                ui.set_result_visible(false);
-                ui.set_can_push_result(false);
-                if let Ok(mut lm) = st.last_merge.lock() { *lm = None; }
-                clear_merge_log(&ui, &st);
                 // 回显标签；清空过滤词并按「全部同类型分支」重建候选，已选索引保持有效。
                 ui.set_merge_single_source_combo_text(SharedString::from(
                     st.merge_selection.lock().unwrap().source.as_ref().map(|r| r.label()).unwrap_or_default()));
                 ui.set_merge_source_query(SharedString::default());
-                publish_branch_combo_state(&ui, &st);
+                publish_merge_candidates(&ui, &st);
             }
         });
     }
@@ -1005,32 +1124,62 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
             if let Some(ui) = weak.upgrade() {
                 {
                     let mut s = st.merge_selection.lock().unwrap();
-                    s.target = usize::try_from(index.max(0)).ok().and_then(|i| s.target_matches.get(i).cloned());
-                    s.invalidate_result();
+                    s.target = usize::try_from(index).ok().and_then(|i| s.target_matches.get(i).cloned());
                 }
-                ui.set_result_visible(false);
-                ui.set_can_push_result(false);
-                if let Ok(mut lm) = st.last_merge.lock() { *lm = None; }
-                clear_merge_log(&ui, &st);
                 ui.set_merge_single_target_combo_text(SharedString::from(
                     st.merge_selection.lock().unwrap().target.as_ref().map(|r| r.label()).unwrap_or_default()));
                 ui.set_merge_target_query(SharedString::default());
-                publish_branch_combo_state(&ui, &st);
+                publish_merge_candidates(&ui, &st);
             }
         });
     }
     {
-        let st = state.clone();
+        let st = state.clone(); let weak = ui.as_weak();
         ui.on_batch_source_chosen(move |index| {
-            let mut s = st.merge_selection.lock().unwrap();
-            s.batch_source = index.checked_sub(1).and_then(|i| usize::try_from(i).ok()).and_then(|i| s.batch_source_matches.get(i).cloned());
+            if let Some(ui) = weak.upgrade() { choose_batch_branch(&ui, &st, true, index); }
         });
     }
     {
-        let st = state.clone();
+        let st = state.clone(); let weak = ui.as_weak();
         ui.on_batch_target_chosen(move |index| {
-            let mut s = st.merge_selection.lock().unwrap();
-            s.batch_target = index.checked_sub(1).and_then(|i| usize::try_from(i).ok()).and_then(|i| s.batch_target_matches.get(i).cloned());
+            if let Some(ui) = weak.upgrade() { choose_batch_branch(&ui, &st, false, index); }
+        });
+    }
+    {
+        let st = state.clone(); let weak = ui.as_weak();
+        ui.on_batch_source_edited(move |query| {
+            if let Some(ui) = weak.upgrade() { edit_batch_branch(&ui, &st, true, query); }
+        });
+    }
+    {
+        let st = state.clone(); let weak = ui.as_weak();
+        ui.on_batch_target_edited(move |query| {
+            if let Some(ui) = weak.upgrade() { edit_batch_branch(&ui, &st, false, query); }
+        });
+    }
+    {
+        let st = state.clone(); let weak = ui.as_weak();
+        ui.on_batch_mode_changed(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            {
+                let mut batch = st.batch_selection.lock().unwrap();
+                batch.source = None;
+                batch.target = None;
+            }
+            reset_batch_fields(&ui);
+            publish_batch_candidates(&ui, &st);
+        });
+    }
+    {
+        let st = state.clone(); let weak = ui.as_weak();
+        ui.on_batch_refresh_options(move || {
+            if let Some(ui) = weak.upgrade() { submit_batch_options(&st, &ui, true); }
+        });
+    }
+    {
+        let st = state.clone(); let weak = ui.as_weak();
+        ui.on_batch_filter_changed(move || {
+            if let Some(ui) = weak.upgrade() { publish_batch_projects(&ui, &st); }
         });
     }
 
@@ -1085,6 +1234,9 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
                     if let Some(ui) = ui_weak.upgrade() {
                         ui.set_git_ok(fast_ok);
                         ui.set_git_version(SharedString::from(text));
+                        if fast_ok && ui.get_batch_project_count() > 0 {
+                            submit_batch_options(&st, &ui, true);
+                        }
                     }
                 }).ok();
             });
@@ -1404,24 +1556,14 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         let ui_weak = ui.as_weak();
         ui.on_toggle_batch(move |id| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let id64 = id as i64;
-            let added = {
+            if !ui.get_projects().iter().any(|p| p.id == id && p.status == "Valid") { return; }
+            let id = i64::from(id);
+            {
                 let mut set = st.batch_selected.lock().unwrap();
-                let added = if set.contains(&id64) { set.remove(&id64); false } else { set.insert(id64); true };
-                ui.set_batch_project_count(set.len() as i32);
-                added
-            };
-            let auto_load = if added && st.merge_selection.lock().unwrap().project.is_none() {
-                project_by_id(&st, id64).map(|(pid, path, name)| ProjectChoice { id: pid, name, path })
-            } else { None };
-            if let Some(proj) = auto_load {
-                st.merge_selection.lock().unwrap().project = Some(proj.clone());
-                ui.set_merge_project_query(SharedString::default());
-                reload_projects(&ui, &st);
-                submit_merge_options(&st, &ui);
-            } else {
-                reload_projects(&ui, &st);
+                if !set.remove(&id) { set.insert(id); }
             }
+            publish_batch_projects(&ui, &st);
+            submit_batch_options(&st, &ui, false);
         });
     }
 
@@ -1431,40 +1573,42 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         let ui_weak = ui.as_weak();
         ui.on_start_batch_prepare(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let selected: Vec<i64> = st.batch_selected.lock().unwrap().iter().copied().collect();
-            if selected.is_empty() { error_toast(&ui, "请先勾选批次成员。"); return; }
+            if ui.get_busy() || ui.get_batch_options_loading() { return; }
+            let (selected, source, target) = {
+                let batch = st.batch_selection.lock().unwrap();
+                let (source_kind, target_kind) = batch_ref_kinds(&ui);
+                let Some((source, target)) = batch.selected(source_kind, target_kind) else {
+                    error_toast(&ui, "请从当前共同分支列表选择不同的源与目标。");
+                    return;
+                };
+                (batch.members.clone(), source.to_owned(), target.to_owned())
+            };
             let rows = st.db.list_projects_with_cache(false).unwrap_or_default();
             let mut members = Vec::new();
-            for id in &selected {
-                if let Some((p, ..)) = rows.iter().find(|(pp, ..)| pp.id == *id) {
-                    let repo_key: String = st.db.write(|c| {
-                        Ok(c.query_row(
-                            "SELECT COALESCE(repo_key,'') FROM projects WHERE id=?1",
-                            rusqlite::params![p.id], |r| r.get(0))?)
-                    }).unwrap_or_default();
-                    if repo_key.is_empty() { error_toast(&ui, &format!("{} 缺少仓库身份", p.name)); return; }
-                    members.push(BatchCandidate {
-                        project_id: p.id, project_name: p.name.clone(),
-                        repo_key, worktree: PathBuf::from(&p.path_display),
-                    });
-                }
+            for member in &selected {
+                let Some((p, ..)) = rows.iter().find(|(p, ..)| {
+                    p.id == member.id && p.status == crate::model::ProjectStatus::Valid
+                        && p.path_display == member.path
+                }) else {
+                    error_toast(&ui, &format!("{} 的项目状态已变更，请重新勾选。", member.name));
+                    return;
+                };
+                let repo_key: String = st.db.write(|c| {
+                    Ok(c.query_row(
+                        "SELECT COALESCE(repo_key,'') FROM projects WHERE id=?1",
+                        rusqlite::params![p.id], |r| r.get(0))?)
+                }).unwrap_or_default();
+                if repo_key.is_empty() { error_toast(&ui, &format!("{} 缺少仓库身份", p.name)); return; }
+                members.push(BatchCandidate {
+                    project_id: p.id, project_name: p.name.clone(),
+                    repo_key, worktree: PathBuf::from(&p.path_display),
+                });
             }
-            let (source, target) = {
-                let s = st.merge_selection.lock().unwrap();
-                let source = ui.get_merge_source_index().checked_sub(1).and_then(|i| usize::try_from(i).ok()).and_then(|i| s.batch_source_matches.get(i));
-                let target = ui.get_merge_target_index().checked_sub(1).and_then(|i| usize::try_from(i).ok()).and_then(|i| s.batch_target_matches.get(i));
-                let kinds_ok = source.map(|r| r.kind) == Some(if ui.get_merge_local_source() { merge_selection::RefKind::Local } else { merge_selection::RefKind::Origin })
-                    && target.map(|r| r.kind) == Some(if ui.get_merge_remote_baseline() { merge_selection::RefKind::Origin } else { merge_selection::RefKind::Local });
-                if s.accepted_generation != Some(s.generation) || !kinds_ok || source != s.batch_source.as_ref() || target != s.batch_target.as_ref() {
-                    error_toast(&ui, "请明确选择当前列表中的批次源与目标分支。"); return;
-                }
-                (source.unwrap().short.clone(), target.unwrap().short.clone())
-            };
             let remote_name = members.first().map(|m| guess_remote(&st, m.project_id)).unwrap_or_default();
             let spec = BatchSpec {
                 source, target,
-                baseline: if ui.get_merge_remote_baseline() { Baseline::Remote } else { Baseline::Local },
-                remote_name, use_local_source: ui.get_merge_local_source(),
+                baseline: if ui.get_batch_remote_baseline() { Baseline::Remote } else { Baseline::Local },
+                remote_name, use_local_source: ui.get_batch_local_source(),
                 boot_id: st.boot_id.clone(),
             };
             ui.set_batch_state(SharedString::from("Preparing…"));

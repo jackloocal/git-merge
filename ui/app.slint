@@ -543,6 +543,8 @@ component ComboSelect inherits Rectangle {
     in property <bool> open;
     in property <bool> enabled: true;
     in property <string> placeholder: "搜索…";
+    out property <length> panel-anchor-x: focus-area.absolute-position.x;
+    out property <length> panel-anchor-y: focus-area.absolute-position.y;
     callback query-edited(string);
     callback toggle-open();
     callback accepted();
@@ -556,7 +558,8 @@ component ComboSelect inherits Rectangle {
     clip: true;
     opacity: root.enabled ? 1.0 : 0.45;
 
-    TouchArea {
+    focus-area := TouchArea {
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
         enabled: root.enabled;
         clicked => { input.focus(); }
     }
@@ -755,10 +758,9 @@ export component AppWindow inherits Window {
     in property <[OpItem]> history-ops: [];
     in property <[OpItem]> filtered-ops: [];
     in property <[BatchRowItem]> batch-rows: [];
-    in property <[string]> source-options: [];
-    in property <[string]> target-options: [];
     in property <[string]> project-options: [];
     in property <string> git-version: "未检测";
+    in property <string> app-version: "";
     in property <bool> git-ok: false;
     in property <string> db-status: "数据库正常 · WAL";
     in-out property <string> toast: "";
@@ -807,7 +809,7 @@ export component AppWindow inherits Window {
     in-out property <string> merge-project-combo-text: "";
     // 项目下拉覆盖层开关（单项目合并 / 快捷合并两页共用，同屏只有一页激活）
     in-out property <bool> merge-project-combo-open: false;
-    // 单项目合并源/目标分支组合框：回显与卡内展开开关（0 基索引，-1 = 未选）
+    // 单项目合并源/目标分支组合框：回显与浮层开关（0 基索引，-1 = 未选）
     in-out property <string> merge-single-source-combo-text: "";
     in-out property <string> merge-single-target-combo-text: "";
     in-out property <bool> merge-single-source-open: false;
@@ -816,15 +818,30 @@ export component AppWindow inherits Window {
     in-out property <string> merge-target-query: "";
     in property <[string]> merge-single-source-options: [];
     in property <[string]> merge-single-target-options: [];
-    in-out property <int> merge-single-source-index: 0;
-    in-out property <int> merge-single-target-index: 0;
+    in-out property <int> merge-single-source-index: -1;
+    in-out property <int> merge-single-target-index: -1;
     in property <string> merge-options-status: "";
     in property <bool> merge-options-loading: false;
     in-out property <int> merge-project-index: 0;
-    in-out property <int> merge-source-index: 0;
-    in-out property <int> merge-target-index: 0;
     in-out property <bool> merge-remote-baseline: true;
     in-out property <bool> merge-local-source: false;
+    in property <[ProjectItem]> batch-projects: [];
+    in-out property <string> batch-project-search: "";
+    in-out property <bool> batch-only-selected: false;
+    in property <[string]> batch-source-options: [];
+    in property <[string]> batch-target-options: [];
+    in property <string> batch-source-query: "";
+    in property <string> batch-target-query: "";
+    in-out property <string> batch-source-text: "";
+    in-out property <string> batch-target-text: "";
+    in-out property <bool> batch-source-open: false;
+    in-out property <bool> batch-target-open: false;
+    in-out property <bool> batch-local-source: false;
+    in-out property <bool> batch-remote-baseline: true;
+    in property <bool> batch-options-loading: false;
+    in property <bool> batch-has-pair: false;
+    in property <bool> batch-same-branch: false;
+    in property <string> batch-options-status: "勾选项目后加载共同分支。";
     in property <int> batch-project-count: 0;
     in property <string> batch-state: "空闲";
     in property <string> batch-id: "";
@@ -895,6 +912,11 @@ export component AppWindow inherits Window {
     callback merge-mode-changed();
     callback batch-source-chosen(int);
     callback batch-target-chosen(int);
+    callback batch-source-edited(string);
+    callback batch-target-edited(string);
+    callback batch-mode-changed();
+    callback batch-refresh-options();
+    callback batch-filter-changed();
     callback start-merge();
     callback start-merge-and-push();
     callback start-quick-merge();
@@ -987,7 +1009,7 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             padding-top: 8px; padding-left: 8px;
                             Text {
-                                text: "v0.2.0 · \{root.projects.length} 项目 · \{root.roots.length} 根目录";
+                                text: "v\{root.app-version} · \{root.projects.length} 项目 · \{root.roots.length} 根目录";
                                 color: Theme.t3; font-size: 12px;
                             }
                         }
@@ -1751,10 +1773,10 @@ export component AppWindow inherits Window {
                     }
 
                     // ==================== 06 单项目合并（对标 06-single-merge.png） ====================
-                    // 页根用 Rectangle：末尾声明的 ProjectDropdown 覆盖层才能绘制在内容之上
+                    // 下拉面板是页根的覆盖层，不参与合并卡片的布局。
                     if (root.active-page == Page.SingleMerge) : Rectangle {
                         // 兜底关闭层：位于内容之下，点击页面空白处收起全部组合下拉
-                        TouchArea {
+                        single-dismiss := TouchArea {
                             clicked => {
                                 root.merge-project-combo-open = false;
                                 root.merge-single-source-open = false;
@@ -1775,9 +1797,21 @@ export component AppWindow inherits Window {
                                 combo-text <=> root.merge-project-combo-text;
                                 open: root.merge-project-combo-open;
                                 placeholder: "搜索项目名称或路径…";
-                                query-edited(t) => { root.merge-project-query-changed(t); }
-                                toggle-open() => { root.merge-project-combo-open = !root.merge-project-combo-open; }
-                                accepted() => { root.merge-project-combo-open = true; }
+                                query-edited(t) => {
+                                    root.merge-single-source-open = false;
+                                    root.merge-single-target-open = false;
+                                    root.merge-project-query-changed(t);
+                                }
+                                toggle-open() => {
+                                    root.merge-single-source-open = false;
+                                    root.merge-single-target-open = false;
+                                    root.merge-project-combo-open = !root.merge-project-combo-open;
+                                }
+                                accepted() => {
+                                    root.merge-single-source-open = false;
+                                    root.merge-single-target-open = false;
+                                    root.merge-project-combo-open = true;
+                                }
                             }
                         }
 
@@ -1801,18 +1835,26 @@ export component AppWindow inherits Window {
                                         VerticalLayout {
                                             padding: 14px; spacing: 8px;
                                             Text { text: "源分支 / SOURCE"; color: Theme.t3; font-size: 12px; }
-                                            ComboSelect {
+                                            source-picker := ComboSelect {
                                                 combo-text <=> root.merge-single-source-combo-text;
                                                 open: root.merge-single-source-open;
                                                 placeholder: "搜索源分支…";
-                                                query-edited(t) => { root.merge-source-query-changed(t); }
-                                                toggle-open() => { root.merge-single-source-open = !root.merge-single-source-open; }
-                                                accepted() => { root.merge-single-source-open = true; }
-                                            }
-                                            if root.merge-single-source-open : DropdownPanel {
-                                                options: root.merge-single-source-options;
-                                                empty-text: root.merge-project-selected-label == "" ? "请先选择项目" : "该项目暂无此类型分支";
-                                                chosen(i) => { root.merge-single-source-open = false; root.merge-source-chosen(i); }
+                                                query-edited(t) => {
+                                                    root.merge-project-combo-open = false;
+                                                    root.merge-single-target-open = false;
+                                                    root.merge-single-source-open = true;
+                                                    root.merge-source-query-changed(t);
+                                                }
+                                                toggle-open() => {
+                                                    root.merge-project-combo-open = false;
+                                                    root.merge-single-target-open = false;
+                                                    root.merge-single-source-open = !root.merge-single-source-open;
+                                                }
+                                                accepted() => {
+                                                    root.merge-project-combo-open = false;
+                                                    root.merge-single-target-open = false;
+                                                    root.merge-single-source-open = true;
+                                                }
                                             }
                                             Text { text: root.merge-local-source ? "本地源：refs/heads；仍须先 Fetch" : "远端源：origin 跟踪信息仅供参考，以本次快照为准"; color: Theme.t3; font-size: 11px; wrap: word-wrap; }
                                         }
@@ -1834,18 +1876,26 @@ export component AppWindow inherits Window {
                                         VerticalLayout {
                                             padding: 14px; spacing: 8px;
                                             Text { text: "目标分支 / TARGET"; color: Theme.t3; font-size: 12px; }
-                                            ComboSelect {
+                                            target-picker := ComboSelect {
                                                 combo-text <=> root.merge-single-target-combo-text;
                                                 open: root.merge-single-target-open;
                                                 placeholder: "搜索目标分支…";
-                                                query-edited(t) => { root.merge-target-query-changed(t); }
-                                                toggle-open() => { root.merge-single-target-open = !root.merge-single-target-open; }
-                                                accepted() => { root.merge-single-target-open = true; }
-                                            }
-                                            if root.merge-single-target-open : DropdownPanel {
-                                                options: root.merge-single-target-options;
-                                                empty-text: root.merge-project-selected-label == "" ? "请先选择项目" : "该项目暂无此类型分支";
-                                                chosen(i) => { root.merge-single-target-open = false; root.merge-target-chosen(i); }
+                                                query-edited(t) => {
+                                                    root.merge-project-combo-open = false;
+                                                    root.merge-single-source-open = false;
+                                                    root.merge-single-target-open = true;
+                                                    root.merge-target-query-changed(t);
+                                                }
+                                                toggle-open() => {
+                                                    root.merge-project-combo-open = false;
+                                                    root.merge-single-source-open = false;
+                                                    root.merge-single-target-open = !root.merge-single-target-open;
+                                                }
+                                                accepted() => {
+                                                    root.merge-project-combo-open = false;
+                                                    root.merge-single-source-open = false;
+                                                    root.merge-single-target-open = true;
+                                                }
                                             }
                                             Text { text: root.merge-remote-baseline ? "远端目标：origin 本次 Fetch 快照" : "本地目标：refs/heads"; color: Theme.t3; font-size: 11px; }
                                         }
@@ -1982,6 +2032,22 @@ export component AppWindow inherits Window {
                             }
                         }
                         }
+                        if root.merge-single-source-open : DropdownPanel {
+                            x: source-picker.panel-anchor-x - single-dismiss.absolute-position.x;
+                            y: source-picker.panel-anchor-y - single-dismiss.absolute-position.y + source-picker.height + 4px;
+                            width: source-picker.width;
+                            options: root.merge-single-source-options;
+                            empty-text: root.merge-project-selected-label == "" ? "请先选择项目" : "该项目暂无此类型分支";
+                            chosen(i) => { root.merge-single-source-open = false; root.merge-source-chosen(i); }
+                        }
+                        if root.merge-single-target-open : DropdownPanel {
+                            x: target-picker.panel-anchor-x - single-dismiss.absolute-position.x;
+                            y: target-picker.panel-anchor-y - single-dismiss.absolute-position.y + target-picker.height + 4px;
+                            width: target-picker.width;
+                            options: root.merge-single-target-options;
+                            empty-text: root.merge-project-selected-label == "" ? "请先选择项目" : "该项目暂无此类型分支";
+                            chosen(i) => { root.merge-single-target-open = false; root.merge-target-chosen(i); }
+                        }
                         // 项目下拉覆盖层：与页头组合框右对齐，位于其正下方（面板加宽便于浏览）
                         if root.merge-project-combo-open : DropdownPanel {
                             x: parent.width - 380px;
@@ -2116,8 +2182,12 @@ export component AppWindow inherits Window {
                     }
 
                     // ==================== 08 批量合并（对标 08-batch-merge.png） ====================
-                    if (root.active-page == Page.BatchMerge) : VerticalLayout {
+                    if (root.active-page == Page.BatchMerge) : Rectangle {
                         vertical-stretch: 0;
+                        batch-dismiss := TouchArea {
+                            clicked => { root.batch-source-open = false; root.batch-target-open = false; }
+                        }
+                        VerticalLayout {
                         spacing: 16px;
 
                         HorizontalLayout {
@@ -2138,18 +2208,54 @@ export component AppWindow inherits Window {
                                 padding: 16px; spacing: 12px;
                                 HorizontalLayout {
                                     spacing: 12px;
-                                    VerticalLayout { spacing: 4px; horizontal-stretch: 1; FieldLabel { text: "源分支（全部成员相同）"; } ComboBox { model: root.source-options; current-index: root.merge-source-index; selected => { root.merge-source-index = self.current-index; root.batch-source-chosen(self.current-index); }; enabled: root.source-options.length > 1; } }
-                                    VerticalLayout { spacing: 4px; horizontal-stretch: 1; FieldLabel { text: "目标分支"; } ComboBox { model: root.target-options; current-index: root.merge-target-index; selected => { root.merge-target-index = self.current-index; root.batch-target-chosen(self.current-index); }; enabled: root.target-options.length > 1; } }
-                                    VerticalLayout { alignment: end; GButton { text: "① 准备全员"; kind: "pri"; icon: "merge"; enabled: !root.busy && !root.merge-options-loading && root.batch-project-count > 0 && root.merge-source-index > 0 && root.merge-target-index > 0; clicked => { root.start-batch-prepare(); } } }
+                                    VerticalLayout {
+                                        spacing: 4px; horizontal-stretch: 1;
+                                        FieldLabel { text: root.batch-local-source ? "源分支（本地）" : "源分支（origin）"; }
+                                        batch-source-picker := ComboSelect {
+                                            combo-text <=> root.batch-source-text;
+                                            open: root.batch-source-open;
+                                            enabled: root.batch-project-count > 0 && !root.batch-options-loading;
+                                            placeholder: "搜索共同源分支…";
+                                            query-edited(t) => { root.batch-source-edited(t); root.batch-source-open = true; root.batch-target-open = false; }
+                                            toggle-open() => { root.batch-source-open = !root.batch-source-open; root.batch-target-open = false; }
+                                            accepted() => { root.batch-source-open = true; root.batch-target-open = false; }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 4px; horizontal-stretch: 1;
+                                        FieldLabel { text: root.batch-remote-baseline ? "目标分支（origin）" : "目标分支（本地）"; }
+                                        batch-target-picker := ComboSelect {
+                                            combo-text <=> root.batch-target-text;
+                                            open: root.batch-target-open;
+                                            enabled: root.batch-project-count > 0 && !root.batch-options-loading;
+                                            placeholder: "搜索共同目标分支…";
+                                            query-edited(t) => { root.batch-target-edited(t); root.batch-target-open = true; root.batch-source-open = false; }
+                                            toggle-open() => { root.batch-target-open = !root.batch-target-open; root.batch-source-open = false; }
+                                            accepted() => { root.batch-target-open = true; root.batch-source-open = false; }
+                                        }
+                                    }
+                                    VerticalLayout { alignment: end; GButton { text: "① 准备全员"; kind: "pri"; icon: "merge"; enabled: !root.busy && root.git-ok && !root.batch-options-loading && root.batch-has-pair; clicked => { root.start-batch-prepare(); } } }
                                     VerticalLayout { alignment: end; GButton { text: "② 冻结批次"; enabled: root.batch-can-freeze && !root.busy; clicked => { root.batch-freeze(); } } }
                                     VerticalLayout { alignment: end; GButton { text: "③ 确认提交"; kind: "pri"; icon: "check"; enabled: root.batch-can-commit && !root.busy; clicked => { root.batch-commit(); } } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    GCheckBox { label: "使用本地源（允许无 upstream）"; checked: root.batch-local-source; toggled(value) => { root.batch-local-source = value; root.batch-mode-changed(); } }
+                                    GCheckBox { label: "使用远端目标基线"; checked: root.batch-remote-baseline; toggled(value) => { root.batch-remote-baseline = value; root.batch-mode-changed(); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    GButton { text: "刷新分支"; icon: "refresh"; enabled: root.batch-project-count > 0 && !root.busy; clicked => { root.batch-refresh-options(); } }
+                                }
+                                Text {
+                                    text: root.batch-same-branch ? "请选择不同的源分支和目标分支。" : root.batch-options-status;
+                                    color: root.batch-same-branch ? Theme.warn-fg : Theme.t3;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     Text { text: "批次：" + (root.batch-id == "" ? "尚未创建" : root.batch-id); color: Theme.t2; font-size: 12px; }
                                     if (root.batch-summary != "") : Text { text: "· " + root.batch-summary; color: Theme.warn-fg; font-size: 12px; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text { text: (root.merge-local-source ? "本地源" : "远端源") + " · " + (root.merge-remote-baseline ? "远端基线" : "本地基线") + (root.merge-project-selected-label != "" ? " · 参考项目：" + root.merge-project-selected-label : " · 勾选项目后自动载入参考分支"); color: Theme.t3; font-size: 11px; overflow: elide; }
                                 }
                             }
                         }
@@ -2162,8 +2268,19 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     vertical-stretch: 0;
                                     padding-left: 16px; padding-right: 16px; padding-top: 12px; padding-bottom: 12px;
-                                    Text { text: "勾选纳入批次的 Valid 项目"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
-                                    Text { text: "当前已选 \{root.batch-project-count} 个"; color: Theme.t3; font-size: 12px; vertical-alignment: center; }
+                                    spacing: 12px;
+                                    Text { text: "选择批次成员"; color: Theme.t1; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                                    LineEdit {
+                                        width: 228px; height: 32px;
+                                        text <=> root.batch-project-search;
+                                        enabled: !root.batch-only-selected;
+                                        placeholder-text: "搜索项目名、路径或分支…";
+                                        edited => { root.batch-filter-changed(); }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        GCheckBox { label: "仅看已选"; checked: root.batch-only-selected; toggled(value) => { root.batch-only-selected = value; root.batch-filter-changed(); } }
+                                    }
                                 }
                                 Rectangle { height: 1px; vertical-stretch: 0; background: Theme.stroke-sub; }
                                 Rectangle {
@@ -2180,7 +2297,14 @@ export component AppWindow inherits Window {
                                         Rectangle { height: 1px; background: Theme.stroke; }
                                     }
                                 }
-                                for p in root.projects: Rectangle {
+                                if root.batch-projects.length == 0 : Text {
+                                    height: 48px;
+                                    text: root.batch-only-selected ? "尚未勾选项目" : "没有匹配的项目";
+                                    color: Theme.t3;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                for p in root.batch-projects: Rectangle {
                                     height: 48px;
                                     vertical-stretch: 0;
                                     background: p.batch-selected ? rgba(76, 141, 255, 0.08) : transparent;
@@ -2231,6 +2355,23 @@ export component AppWindow inherits Window {
                                     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.stroke-sub; }
                                 }
                             }
+                        }
+                        }
+                        if root.batch-source-open : DropdownPanel {
+                            x: batch-source-picker.panel-anchor-x - batch-dismiss.absolute-position.x;
+                            y: batch-source-picker.panel-anchor-y - batch-dismiss.absolute-position.y + batch-source-picker.height + 4px;
+                            width: batch-source-picker.width;
+                            options: root.batch-source-options;
+                            empty-text: root.batch-source-query == "" ? "所选项目无共同源分支" : "无匹配分支";
+                            chosen(i) => { root.batch-source-open = false; root.batch-source-chosen(i); }
+                        }
+                        if root.batch-target-open : DropdownPanel {
+                            x: batch-target-picker.panel-anchor-x - batch-dismiss.absolute-position.x;
+                            y: batch-target-picker.panel-anchor-y - batch-dismiss.absolute-position.y + batch-target-picker.height + 4px;
+                            width: batch-target-picker.width;
+                            options: root.batch-target-options;
+                            empty-text: root.batch-target-query == "" ? "所选项目无共同目标分支" : "无匹配分支";
+                            chosen(i) => { root.batch-target-open = false; root.batch-target-chosen(i); }
                         }
                     }
 
@@ -2351,8 +2492,8 @@ export component AppWindow inherits Window {
                                     Callout {
                                         tone: "info";
                                         text: root.delete-scope-index == 0
-                                            ? "仅删除未检出且已合并的分支；main / master / develop 等保护分支不可删除。执行期间请勿在外部工具切换分支或变更 Worktree。"
-                                            : "仅删除所选远端分支。执行前核对旧提交；远端分支已变化时拒绝删除，本地分支不受影响。";
+                                            ? "本地分支须已合并进当前 HEAD，且未在任何 Worktree 检出。main / master / develop 受保护。执行期间请勿在其他工具中切换分支或变更 Worktree。"
+                                            : "main / master / develop 和远端默认分支受保护。删除前会核对远端分支的提交，预检后发生变化时会拒绝删除。";
                                     }
                                     Text { text: root.delete-status; color: Theme.t2; font-size: 12px; wrap: word-wrap; }
                                     HorizontalLayout {
