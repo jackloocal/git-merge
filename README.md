@@ -4,7 +4,7 @@
 
 合并时先 Fetch 远端快照，在私有引用中计算并保留结果，再按所选操作更新本地目标分支或推送远端。应用提供实时进度、操作历史和诊断日志，方便追踪每一步的结果。
 
-> 当前版本为 `0.4.0`，处于开发阶段。单项目合并已支持本地更新与非强制推送，批量合并支持结果准备与待应用结算，批量分支删除支持独立预检及本地、远端删除。部分设计文档和实施记录描述的是规划或较早版本，功能范围以当前源码及下文说明为准。
+> 当前版本为 `0.5.0`，处于开发阶段。单项目合并已支持本地更新与非强制推送，批量合并支持结果准备与待应用结算，批量分支删除支持独立预检及本地、远端删除。部分设计文档和实施记录描述的是规划或较早版本，功能范围以当前源码及下文说明为准。
 
 ## 功能概览
 
@@ -19,7 +19,7 @@
 | 批量合并 | 全员准备、冻结批次、确认提交、串行结算；结果保留为本地待应用 |
 | 批量删除 | 独立项目多选、实际分支搜索下拉、逐项目预检、逐字确认、串行本地或远端删除与结果记录 |
 | 历史与诊断 | 查看操作和事务结果、实时合并日志、应用日志与启动失败日志 |
-| 原生界面 | Slint 深色界面、Windows 文件夹选择器、内嵌 MiSans 字体、硬件与软件渲染 |
+| 原生界面 | Slint 浅色界面、Windows 文件夹选择器、使用系统字体、硬件与软件渲染 |
 
 ## 环境要求
 
@@ -34,7 +34,7 @@
 - **Rust 1.85+**，使用 MSVC 工具链（`x86_64-pc-windows-msvc`）。
 - **Visual Studio Build Tools** 的“使用 C++ 的桌面开发”组件及 Windows SDK。
 
-SQLite 使用 `rusqlite` 的 bundled 构建，字体也编入可执行文件，无需单独安装 SQLite 或 MiSans。首次构建需要下载 Cargo 依赖。
+SQLite 使用 `rusqlite` 的 bundled 构建，无需单独安装 SQLite。界面使用操作系统和 Slint 可用的系统字体，不会打包额外字体。首次构建需要下载 Cargo 依赖。
 
 ## 快速开始
 
@@ -256,7 +256,7 @@ cargo check --locked
 │   ├── native_window.rs   # 原生窗口、文件夹选择器与渲染器选择
 │   └── model.rs / error.rs# 状态模型与错误处理
 ├── ui/app.slint           # 原生桌面界面
-├── assets/                # 图标、内嵌字体及字体许可
+├── assets/                # 应用图标和界面 SVG 图标
 ├── tests/merge_e2e.rs     # 真实 Git 仓库端到端测试
 ├── tests/delete_e2e.rs    # 独立分支删除端到端回归测试
 ├── docs/                  # 需求、架构、数据、安全、测试和发布设计
@@ -277,8 +277,10 @@ cargo check --locked
 - [UI 原型说明](design/ui/README.md) · [原型画廊](design/ui/index.html)
 - [实施记录](IMPLEMENTATION.md)
 
-## 字体与许可
+## 界面字体与许可
 
-应用使用小米 **MiSans** Regular / Semibold 字体，并将字体嵌入可执行文件。字体来源为 [MiSans 官方下载](https://hyperos.mi.com/font/zh/download/)，许可全文见 [MiSans 字体知识产权许可协议](assets/fonts/LICENSE-MiSans.pdf)。分发应用时应随包附上该许可，不要单独分发或修改字体文件。
+应用仅使用已安装的系统字体。西文和数字优先使用 Segoe UI Variable，缺失时回退到 Segoe UI。硬件渲染由 Windows DirectWrite 匹配缺失字形，再由 FemtoVG 栅格化，不等同于系统 ClearType。Slint 1.13 的软件渲染不支持逐字形回退，中文和混排内容优先使用 Microsoft YaHei UI、Microsoft YaHei，纯 ASCII 列表文本及数字指标则单独使用西文字体。启动日志会记录实际选中的字体族。
 
-仓库目前尚未声明项目整体的开源许可证；MiSans 字体遵循其独立许可。
+`ui/app.slint` 中的 `Theme` 统一管理字号、字重、行框、颜色、间距和控件尺寸。布局使用逻辑像素，缩放由 winit 跟随显示器 DPI；`assets/icons/` 下的 SVG 在两种渲染器中复用。调试时可只为当前进程设置 `SLINT_SCALE_FACTOR`（如 `1.5`）预览指定缩放，不要在正常启动环境中固定该变量，否则窗口不会再跟随显示器 DPI 变化。
+
+仓库目前尚未声明项目整体的开源许可证。

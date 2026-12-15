@@ -132,25 +132,6 @@ pub fn acquire_instance_lock(data_dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// 把 MiSans（OFL 之外的小米自有许可，允许嵌入应用）以内存字体注册进 Slint 的共享
-/// fontdb。`include_bytes!` 使字体随 EXE 分发，不依赖用户系统安装；必须在 UI 线程、
-/// 窗口创建前调用。注册后显式核验家族名，宁可启动失败也不静默退回系统字体。
-fn register_misans_font() -> Result<()> {
-    static REGULAR: &[u8] = include_bytes!("../assets/fonts/MiSans-Regular.ttf");
-    static SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/MiSans-Semibold.ttf");
-    i_slint_common::sharedfontdb::register_font_from_memory(REGULAR)
-        .map_err(|e| GfmError::Config(format!("MiSans Regular 注册失败: {e}")))?;
-    i_slint_common::sharedfontdb::register_font_from_memory(SEMIBOLD)
-        .map_err(|e| GfmError::Config(format!("MiSans Semibold 注册失败: {e}")))?;
-    let found = i_slint_common::sharedfontdb::FONT_DB.with_borrow(|db| {
-        db.faces().any(|f| f.families.iter().any(|(name, _)| name == "MiSans"))
-    });
-    if !found {
-        return Err(GfmError::Config("MiSans 字体注册后未能解析出 MiSans 家族".into()));
-    }
-    Ok(())
-}
-
 fn status_text(status: &crate::model::ProjectStatus) -> &'static str {
     match status {
         crate::model::ProjectStatus::Valid => "Valid",
@@ -159,6 +140,35 @@ fn status_text(status: &crate::model::ProjectStatus) -> &'static str {
         crate::model::ProjectStatus::Archived => "Archived",
         crate::model::ProjectStatus::Unknown => "Unknown",
     }
+}
+
+fn installed_font_family(candidates: &[&'static str]) -> Option<&'static str> {
+    i_slint_common::sharedfontdb::FONT_DB.with_borrow(|db| {
+        candidates.iter().copied().find(|candidate| {
+            db.faces().any(|face| {
+                face.families
+                    .iter()
+                    .any(|(family, _)| family.eq_ignore_ascii_case(candidate))
+            })
+        })
+    })
+}
+
+fn system_ui_font_family() -> Option<&'static str> {
+    installed_font_family(&["Segoe UI Variable", "Segoe UI"])
+}
+
+fn system_cjk_font_family() -> Option<&'static str> {
+    const CANDIDATES: [&str; 7] = [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Noto Sans SC",
+        "Noto Sans CJK SC",
+        "DengXian",
+        "SimHei",
+        "SimSun",
+    ];
+    installed_font_family(&CANDIDATES)
 }
 
 fn status_label_zh(status: &crate::model::ProjectStatus) -> &'static str {
@@ -811,11 +821,6 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         Err(e) => diag::warn("boot", &format!("无法打开会话日志文件 {}: {e}", logs_dir.display())),
     }
 
-    // 字体注册必须发生在 UI 线程、窗口创建/首帧渲染之前；
-    // Slint 的 fontdb 是线程本地单例，注册后所有 Text 都可用 "MiSans" 家族名。
-    register_misans_font()?;
-    boot_trace("字体注册", boot_t0);
-
     let db_path = data_dir.join("data.db");
     let db = Db::open(&db_path, true)?;
     db.begin_boot(&boot_id)?;
@@ -885,6 +890,30 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
     native_window::select_backend(selected_renderer)
         .map_err(|e| GfmError::Config(format!("UI 后端初始化失败 ({}): {e}", selected_renderer.as_slint_name())))?;
     let ui = AppWindow::new().map_err(|e| GfmError::Config(format!("UI 初始化失败: {e}")))?;
+    // Slint uses its shared font database and script-aware fallback for text.
+    // FemtoVG prefers the Windows UI family; software prefers an installed CJK
+    // face because its fallback path resolves one family for each text run.
+    let latin_family = system_ui_font_family().unwrap_or("Segoe UI");
+    let cjk_family = system_cjk_font_family();
+    let ui_font_family = match selected_renderer {
+        SelectedRenderer::FemtoVG => Some(latin_family),
+        SelectedRenderer::Software => cjk_family,
+    };
+    let theme = ui.global::<Theme>();
+    theme.set_latin_family(latin_family.into());
+    if let Some(family) = cjk_family {
+        theme.set_cjk_family(family.into());
+    }
+    theme.on_is_latin(|text| text.is_ascii());
+    if let Some(family) = ui_font_family {
+        ui.set_ui_font_family(family.into());
+        diag::info("ui", &format!(
+            "界面字体族: {family}，西文与数字: {latin_family}，中文: {}",
+            cjk_family.unwrap_or("系统回退")
+        ));
+    } else {
+        diag::warn("ui", "未找到已安装的 Windows 中文界面字体，软件渲染将使用 Slint 默认字体");
+    }
     boot_trace("UI 后端与窗口创建", boot_t0);
 
     let window_ready = Arc::new(AtomicBool::new(false));
@@ -894,7 +923,8 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
     let renderer_name_log = selected_renderer.as_slint_name();
     slint::spawn_local(async move {
         if let Some(ui) = caption_window.upgrade() {
-            if native_window::apply_caption_colors(ui.window()).await {
+            let theme = ui.global::<Theme>();
+            if native_window::configure_window(ui.window(), theme.get_bg_layer(), theme.get_t1()).await {
                 ready_flag.store(true, Ordering::SeqCst);
                 let _ = std::fs::remove_file(&pending_marker);
                 diag::set_ui_init_pending(None);

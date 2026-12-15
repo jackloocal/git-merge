@@ -144,7 +144,7 @@ pub(crate) fn select_backend(renderer: SelectedRenderer) -> std::result::Result<
         .backend_name("winit".into())
         .renderer_name(renderer.as_slint_name().into())
         .with_winit_window_attributes_hook(|attrs| {
-            if high_contrast() { attrs } else { attrs.with_theme(Some(Theme::Dark)) }
+            if high_contrast() { attrs } else { attrs.with_theme(Some(Theme::Light)) }
         })
         .select()
 }
@@ -156,17 +156,18 @@ fn hwnd(window: &impl HasWindowHandle) -> Option<HWND> {
     }
 }
 
-pub(crate) async fn apply_caption_colors(window: &slint::Window) -> bool {
+pub(crate) async fn configure_window(window: &slint::Window, background: slint::Color, text: slint::Color) -> bool {
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute,
     };
 
     let Ok(native) = window.winit_window().await else { return false };
-    if high_contrast() { return true }
     let Some(hwnd) = hwnd(native.as_ref()) else { return true };
-    // COLORREF is 0x00BBGGRR. Track Theme.bg-layer and Theme.t1 in ui/app.slint.
-    let bg = 0x0025_201D_u32;
-    let fg = 0x00F1_ECE9_u32;
+    fit_initial_window(&native, hwnd);
+    if high_contrast() { return true }
+    let colorref = |color: slint::Color| u32::from_le_bytes([color.red(), color.green(), color.blue(), 0]);
+    let bg = colorref(background);
+    let fg = colorref(text);
     let size = std::mem::size_of::<u32>() as u32;
     unsafe {
         // Windows 11 supports explicit caption colors. If unsupported, keep the winit theme.
@@ -175,6 +176,25 @@ pub(crate) async fn apply_caption_colors(window: &slint::Window) -> bool {
         }
     }
     true
+}
+
+fn fit_initial_window(native: &slint::winit_030::winit::window::Window, hwnd: HWND) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+
+    let monitor = unsafe { MonitorFromWindow(hwnd.0, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+        let area = info.rcWork;
+        let size = native.outer_size();
+        if size.width > (area.right - area.left) as u32 || size.height > (area.bottom - area.top) as u32 {
+            native.set_maximized(true);
+        }
+    }
 }
 
 fn high_contrast() -> bool {
