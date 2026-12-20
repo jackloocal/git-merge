@@ -1,0 +1,105 @@
+// 合并结果卡片：单项目合并与快捷合并共用。
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, StatusDot, Badge } from "primitives.slint";
+import { KVRow } from "table.slint";
+
+export component MergeResultCard inherits Rectangle {
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: AppData.result-ok ? Theme.ok-border : Theme.err-border;
+    border-radius: Theme.radius-card;
+    vertical-stretch: 0;
+    clip: true;
+
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            VerticalLayout {
+                padding-top: 5px;
+                StatusDot { dot-color: AppData.result-ok ? Theme.ok : Theme.err; size: 8px; }
+            }
+            Text {
+                text: AppData.result-title;
+                color: AppData.result-ok ? Theme.ok-fg : Theme.err-fg;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.body-size;
+                font-weight: Theme.semibold;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                wrap: word-wrap;
+            }
+            if AppData.result-form != "" : Badge {
+                text: AppData.result-form;
+                tone: AppData.result-ok ? "ok" : "err";
+            }
+        }
+
+        if AppData.result-attribution != "" : KVRow {
+            label: "操作归属";
+            value: AppData.result-attribution;
+            value-color: Theme.t2;
+        }
+        if AppData.result-oid != "" : KVRow {
+            label: "结果 OID";
+            value: AppData.result-oid;
+            value-color: Theme.info-fg;
+            mono: true;
+        }
+        if AppData.result-ref != "" : KVRow {
+            label: "私有锚点";
+            value: AppData.result-ref;
+            value-color: Theme.pur-fg;
+            mono: true;
+        }
+        if AppData.result-conflicts != "" : Rectangle {
+            background: Theme.err-bg;
+            border-width: Theme.stroke-width;
+            border-color: Theme.err-border;
+            border-radius: Theme.radius-control;
+            VerticalLayout {
+                padding: Theme.space-2 + 1px;
+                spacing: 2px;
+                Text {
+                    text: "冲突文件";
+                    color: Theme.err-fg;
+                    font-size: Theme.caption-size;
+                    font-weight: Theme.semibold;
+                }
+                Text {
+                    text: AppData.result-conflicts;
+                    color: Theme.err-fg;
+                    font-family: Theme.mono-for(self.text);
+                    font-size: Theme.caption-size;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if AppData.result-hint != "" : Rectangle {
+            background: Theme.bg-subtle;
+            border-width: Theme.stroke-width;
+            border-color: Theme.stroke-sub;
+            border-radius: Theme.radius-control;
+            HorizontalLayout {
+                padding: Theme.space-2 + 1px;
+                spacing: Theme.space-2;
+                VerticalLayout {
+                    padding-top: 2px;
+                    Icon { name: "shield"; size: 14px; tint: Theme.info-fg; }
+                }
+                Text {
+                    text: AppData.result-hint;
+                    color: Theme.t2;
+                    font-family: Theme.family-for(self.text);
+                    font-size: Theme.secondary-size;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

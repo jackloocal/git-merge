@@ -1,0 +1,234 @@
+// 11 设置：按分组卡片排版（外观与主题 / Git 环境 / 渲染与诊断 / 本地数据与策略）。
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, StatusDot, VDivider } from "../components/primitives.slint";
+import { GButton, SegmentedControl } from "../components/buttons.slint";
+import { TextField, SearchBar } from "../components/inputs.slint";
+import { KVRow } from "../components/table.slint";
+import { Card, PageHeader, SectionTitle } from "../components/containers.slint";
+
+export component SettingsPage inherits VerticalLayout {
+    callback detect-git();
+    callback open-logs-dir();
+    callback save-settings();
+    callback theme-changed(int);
+
+    vertical-stretch: 0;
+    spacing: Theme.space-4;
+
+    PageHeader {
+        title: "设置";
+        subtitle: "管理主题外观、Git 环境、渲染方式与本地数据；主题切换即时生效并写入本地设置。";
+        GButton { text: "保存设置"; kind: "pri"; icon: "check"; clicked => { root.save-settings(); } }
+    }
+
+    // 外观与主题
+    Card {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Rectangle {
+                    width: 30px; height: 30px; border-radius: Theme.radius-control;
+                    background: Theme.bg-accent-soft; border-width: Theme.stroke-width; border-color: Theme.acc-border;
+                    Icon {
+                        x: 7px; y: 7px;
+                        name: AppData.dark-theme ? "moon" : "sun";
+                        size: 16px;
+                        tint: Theme.acc;
+                    }
+                }
+                SectionTitle { text: "外观与主题"; horizontal-stretch: 1; vertical-alignment: center; }
+                Badge { text: AppData.dark-theme ? "深色主题" : "浅色主题"; tone: "info"; dot: true; }
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            HorizontalLayout {
+                spacing: Theme.space-4;
+                VerticalLayout {
+                    width: AppData.narrow ? 92px : 140px;
+                    spacing: 2px;
+                    Text { text: "主题模式"; color: Theme.t1; font-size: Theme.body-size; font-weight: Theme.medium; }
+                    Text { text: "默认浅色工作台"; color: Theme.t3; font-size: Theme.caption-size; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: Theme.space-2;
+                    HorizontalLayout {
+                        alignment: start;
+                        SegmentedControl {
+                            model: ["浅色", "深色"];
+                            current: AppData.input-theme-mode;
+                            changed(i) => { root.theme-changed(i); }
+                        }
+                    }
+                    Text {
+                        text: "浅色使用冷灰画布 + 纯白浮层卡片；深色使用深灰层级。切换后同步更新 Windows 标题栏（DWM）颜色，并在下次启动恢复。";
+                        color: Theme.t2;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.secondary-size;
+                        wrap: word-wrap;
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // Git 环境
+    Card {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Rectangle {
+                    width: 30px; height: 30px; border-radius: Theme.radius-control;
+                    background: AppData.git-ok ? Theme.ok-bg : Theme.warn-bg;
+                    border-width: Theme.stroke-width;
+                    border-color: AppData.git-ok ? Theme.ok-border : Theme.warn-border;
+                    Icon {
+                        x: 7px; y: 7px;
+                        name: "check";
+                        size: 16px;
+                        tint: AppData.git-ok ? Theme.ok-fg : Theme.warn-fg;
+                    }
+                }
+                SectionTitle { text: "Git 环境"; horizontal-stretch: 1; vertical-alignment: center; }
+                Badge {
+                    text: AppData.git-version;
+                    tone: AppData.git-ok ? "ok" : "warn";
+                    dot: true;
+                }
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            if !AppData.narrow : HorizontalLayout {
+                spacing: Theme.space-3;
+                Text { text: "git.exe 路径"; width: 140px; color: Theme.t2; font-size: Theme.secondary-size; vertical-alignment: center; }
+                TextField {
+                    horizontal-stretch: 1;
+                    min-width: 160px;
+                    text <=> AppData.input-git-path;
+                    prefix-icon: "folder";
+                    placeholder: "留空自动搜索 PATH 与常见安装目录（如 C:\\Program Files\\Git\\cmd\\git.exe）";
+                }
+                GButton { text: "重新检测"; icon: "refresh"; clicked => { root.detect-git(); } }
+            }
+            if AppData.narrow : VerticalLayout {
+                spacing: Theme.space-2;
+                Text { text: "git.exe 路径"; color: Theme.t2; font-size: Theme.secondary-size; }
+                TextField {
+                    horizontal-stretch: 1;
+                    text <=> AppData.input-git-path;
+                    prefix-icon: "folder";
+                    placeholder: "留空自动搜索 PATH 与常见安装目录";
+                }
+                GButton { text: "重新检测"; icon: "refresh"; clicked => { root.detect-git(); } }
+            }
+            Text {
+                text: "Git 2.25+ 支持查看仓库；合并需 Git 2.38+ 并通过应用内能力检测。";
+                color: Theme.t3;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.secondary-size;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // 渲染与诊断
+    Card {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Rectangle {
+                    width: 30px; height: 30px; border-radius: Theme.radius-control;
+                    background: Theme.info-bg; border-width: Theme.stroke-width; border-color: Theme.info-border;
+                    Icon { x: 7px; y: 7px; name: "layers"; size: 16px; tint: Theme.info-fg; }
+                }
+                SectionTitle { text: "渲染与诊断"; horizontal-stretch: 1; vertical-alignment: center; }
+                Badge { text: AppData.app-renderer-name == "" ? "未初始化" : AppData.app-renderer-name; tone: "info"; }
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            KVRow { label: "当前渲染器"; value: AppData.app-renderer-active == "" ? "未初始化" : AppData.app-renderer-active; }
+            if !AppData.narrow : HorizontalLayout {
+                spacing: Theme.space-3;
+                Text { text: "渲染模式"; width: 140px; color: Theme.t2; font-size: Theme.secondary-size; vertical-alignment: center; }
+                SegmentedControl {
+                    model: ["自动 (推荐)", "硬件 (femtovg)", "软件 (software)"];
+                    current: AppData.input-renderer-mode;
+                    changed(i) => { AppData.input-renderer-mode = i; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if AppData.narrow : VerticalLayout {
+                spacing: Theme.space-2;
+                Text { text: "渲染模式"; color: Theme.t2; font-size: Theme.secondary-size; }
+                SegmentedControl {
+                    model: ["自动 (推荐)", "硬件 (femtovg)", "软件 (software)"];
+                    current: AppData.input-renderer-mode;
+                    changed(i) => { AppData.input-renderer-mode = i; }
+                }
+            }
+            Text {
+                text: "渲染方式在下次启动时生效。远程桌面或显卡兼容性有问题时，可使用软件渲染；软件渲染同样使用克制圆角、1px 描边与画布色差来建立层级。";
+                color: Theme.t3;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.secondary-size;
+                wrap: word-wrap;
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            if !AppData.narrow : HorizontalLayout {
+                spacing: Theme.space-3;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    KVRow { label: "诊断日志目录"; value: AppData.app-logs-dir == "" ? "%LOCALAPPDATA%\\GitFlowManager\\logs" : AppData.app-logs-dir; mono: true; }
+                }
+                GButton { text: "打开日志目录"; icon: "folder"; clicked => { root.open-logs-dir(); } }
+            }
+            if AppData.narrow : VerticalLayout {
+                spacing: Theme.space-2;
+                KVRow { label: "诊断日志目录"; value: AppData.app-logs-dir == "" ? "%LOCALAPPDATA%\\GitFlowManager\\logs" : AppData.app-logs-dir; mono: true; }
+                GButton { text: "打开日志目录"; icon: "folder"; clicked => { root.open-logs-dir(); } }
+            }
+        }
+    }
+
+    // 本地数据与策略
+    Card {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Rectangle {
+                    width: 30px; height: 30px; border-radius: Theme.radius-control;
+                    background: Theme.bg-subtle; border-width: Theme.stroke-width; border-color: Theme.stroke;
+                    Icon { x: 7px; y: 7px; name: "shield"; size: 16px; tint: Theme.t2; }
+                }
+                SectionTitle { text: "本地数据与策略"; horizontal-stretch: 1; vertical-alignment: center; }
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            KVRow {
+                label: "数据目录";
+                value: AppData.app-data-dir == "" ? "%LOCALAPPDATA%\\GitFlowManager（仅本地卷；UNC/网络盘拒绝；instance.lock 独占防双开）" : AppData.app-data-dir;
+                mono: true;
+            }
+            KVRow { label: "数据保留策略"; value: "项目移除仅归档不删盘；路径失效记录不自动删除；版本升级不清空已有数据。"; }
+            KVRow { label: "界面字体"; value: "使用系统已安装的字体，不随应用打包或单独安装字体文件。"; }
+            KVRow {
+                label: "等宽字体";
+                value: "分支名、Commit OID、Git 路径、引用 ref 与执行日志使用等宽字体：" + Theme.mono-family;
+                mono: true;
+            }
+        }
+    }
+}

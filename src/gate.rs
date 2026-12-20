@@ -35,7 +35,6 @@ pub fn resolve_write_endpoint(git: &GitRunner, remote: &str, cwd: &Path) -> Resu
     if out.code != Some(0) || out.truncated || out.timed_out {
         return Err(GfmError::GateBlocked("无法读取有效配置，端点不可冻结".into()));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
     let mut urls = Vec::new();
     // --null --show-origin 以 NUL 分段：<origin> 与 <key> LF <value> 交替。
     // 只处理含 LF 的 key/value 段，与 origin 段解耦。

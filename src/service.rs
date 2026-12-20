@@ -6,7 +6,7 @@ use crate::error::{GfmError, Result};
 use crate::git::{is_oid, GitRunner};
 use crate::identity;
 use crate::model::{BranchRow, ProjectRow, ProjectStatus};
-use crate::process::{RunSpec, STD_TIMEOUT_LOCAL};
+use crate::process::STD_TIMEOUT_LOCAL;
 use rusqlite::{params, OptionalExtension};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -177,7 +177,7 @@ pub fn refresh_project(db: &Db, git: &GitRunner, project_id: i64) -> Result<()> 
     let key = new_repo_key.unwrap();
 
     // 身份匹配 → 更新身份核验时间与主 worktree 盘点。
-    let ident = ident?;
+    let _ = ident?;
     db.write(|c| {
         c.execute(
             "UPDATE repo_identities SET last_verified_at=?2, verification_count=verification_count+1 WHERE repo_key=?1",
@@ -187,20 +187,22 @@ pub fn refresh_project(db: &Db, git: &GitRunner, project_id: i64) -> Result<()> 
         c.execute(
             "INSERT INTO worktrees(worktree_key,repo_key,kind,path_display,path_key,state,last_verified_at)
              VALUES (?1,?2,'main',?3,?4,'observed',?5)
-             ON CONFLICT(worktree_key) DO UPDATE SET state='observed', last_verified_at=excluded.last_verified_at",
+             ON CONFLICT(worktree_key) DO UPDATE SET path_display=excluded.path_display,
+               path_key=excluded.path_key,state='observed',last_verified_at=excluded.last_verified_at,
+               generation=worktrees.generation + CASE WHEN worktrees.path_key IS NOT excluded.path_key THEN 1 ELSE 0 END",
             params![wt_key, key, path_display, path_display, now],
         )?;
         Ok(())
     })?;
 
     // 分支与缓存（全部只读）。
-    let branches = list_branches(git, &worktree).unwrap_or_default();
+    let branches = list_branches(git, &worktree)?;
     let local_count = branches.iter().filter(|b| !b.is_remote).count() as i64;
     let remote_count = branches.iter().filter(|b| b.is_remote).count() as i64;
     let head = branches.iter().find(|b| b.checked_out && !b.is_remote);
     let head_branch = head.map(|b| b.name.clone());
-    let head_oid = head.map(|b| b.oid.clone());
-    let (dirty, last_msg, last_at) = read_cache_facts(git, &worktree);
+    let (dirty, last_msg, last_at, detached_oid) = read_cache_facts(git, &worktree);
+    let head_oid = head.map(|b| b.oid.clone()).or(detached_oid);
     db.write(|c| {
         c.execute(
             "INSERT INTO project_cache(project_id,local_branch_count,remote_branch_count,dirty_files,
@@ -212,10 +214,8 @@ pub fn refresh_project(db: &Db, git: &GitRunner, project_id: i64) -> Result<()> 
                last_commit_at=excluded.last_commit_at, refreshed_at=excluded.refreshed_at",
             params![project_id, local_count, remote_count, dirty, head_oid, last_msg, last_at, now],
         )?;
-        if let Some(b) = &head_branch {
-            c.execute("UPDATE projects SET last_branch=?2,updated_at=?3 WHERE id=?1",
-                params![project_id, b, now])?;
-        }
+        c.execute("UPDATE projects SET last_branch=?2,updated_at=?3 WHERE id=?1",
+            params![project_id, head_branch.as_deref().unwrap_or(""), now])?;
         Ok(())
     })?;
     let _ = key;
@@ -223,43 +223,43 @@ pub fn refresh_project(db: &Db, git: &GitRunner, project_id: i64) -> Result<()> 
 }
 
 /// 只读缓存事实：脏条目数 + HEAD 最后提交摘要。
-fn read_cache_facts(git: &GitRunner, worktree: &Path) -> (Option<i64>, Option<String>, Option<i64>) {
+fn read_cache_facts(git: &GitRunner, worktree: &Path) -> (Option<i64>, Option<String>, Option<i64>, Option<String>) {
     let dirty = {
         let args: Vec<OsString> = [
             "--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all",
         ].iter().map(OsString::from).collect();
-        let env: Vec<(OsString, OsString)> = Vec::new();
-        let spec = RunSpec {
-            exe: &git.exe, args: &args, cwd: Some(worktree), extra_env: &env,
-            read_only: true, timeout: STD_TIMEOUT_LOCAL, cancel: None, output_limit: 2 * 1024 * 1024,
-        };
-        crate::process::run_managed(&spec).ok().filter(|o| o.code == Some(0)).map(|o| {
+        git.run(&args, Some(worktree), true, STD_TIMEOUT_LOCAL, None).ok()
+            .filter(|o| o.code == Some(0) && !o.truncated && !o.timed_out && !o.cancelled && !o.killed_by_job).map(|o| {
             let mut n = 0i64;
+            let mut rename_path = false;
             for seg in o.stdout.split(|b| *b == 0) {
+                if rename_path { rename_path = false; continue; }
                 let s = &seg[..seg.len().min(2)];
                 if s == b"1 " || s == b"2 " || s == b"u " || s == b"? " { n += 1; }
+                rename_path = s == b"2 ";
             }
             n
         })
     };
-    let (msg, at) = {
+    let (msg, at, oid) = {
         let args: Vec<OsString> = [
-            "log", "-1", "--format=%s%x00%ct", "--max-count=1",
+            "log", "-1", "--format=%H%x00%s%x00%ct", "--max-count=1",
         ].iter().map(OsString::from).collect();
         let out = git.run(&args, Some(worktree), true, STD_TIMEOUT_LOCAL, None).ok()
-            .filter(|o| o.code == Some(0));
+            .filter(|o| o.code == Some(0) && !o.truncated && !o.timed_out && !o.cancelled && !o.killed_by_job);
         match out {
             Some(o) => {
                 let text = String::from_utf8_lossy(&o.stdout);
                 let mut parts = text.trim_end().split('\0');
+                let oid = parts.next().unwrap_or("").to_string();
                 let m = parts.next().unwrap_or("").to_string();
                 let t = parts.next().unwrap_or("").parse::<i64>().ok();
-                (Some(m), t)
+                (Some(m), t, is_oid(&oid).then_some(oid))
             }
-            None => (None, None),
+            None => (None, None, None),
         }
     };
-    (dirty, msg, at)
+    (dirty, msg, at, oid)
 }
 
 /// 分支列表（本地 + 远端跟踪），含 checked-out / gone 标记。
@@ -303,7 +303,13 @@ pub fn list_branches(git: &GitRunner, worktree: &Path) -> Result<Vec<BranchRow>>
 /// 有界根扫描：深度受 roots.scan_depth 限制；跳过符号链接/隐藏常见大目录；
 /// 候选 = 含 .git 条目的目录；验证走 resolve_identity；同 repo_key 不重复登记；
 /// 已归档项目绝不静默恢复。
-pub fn scan_root(db: &Db, git: &GitRunner, raw_root: &str, boot_id: &str) -> Result<(i64, String)> {
+pub fn scan_root(
+    db: &Db,
+    git: &GitRunner,
+    raw_root: &str,
+    boot_id: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(i64, String)> {
     let trimmed = raw_root.trim().trim_matches('"');
     let root = PathBuf::from(trimmed);
     if trimmed.is_empty() || !root.is_dir() {
@@ -336,13 +342,22 @@ pub fn scan_root(db: &Db, git: &GitRunner, raw_root: &str, boot_id: &str) -> Res
     let mut found = 0usize;
     let mut added = 0usize;
     let mut capped = false;
+    let mut cancelled = false;
     let mut stack = vec![(root.clone(), 0u32)];
     while let Some((dir, depth)) = stack.pop() {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
         if visited >= SCAN_MAX_ENTRIES { capped = true; break; }
         visited += 1;
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         let mut has_git = false;
         for entry in entries.flatten() {
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                cancelled = true;
+                break;
+            }
             let Ok(ft) = entry.file_type() else { continue };
             let name = entry.file_name().to_string_lossy().into_owned();
             let lname = name.to_ascii_lowercase();
@@ -352,6 +367,7 @@ pub fn scan_root(db: &Db, git: &GitRunner, raw_root: &str, boot_id: &str) -> Res
             if SCAN_SKIP_DIRS.iter().any(|s| lname == *s) { continue; }
             stack.push((entry.path(), depth + 1));
         }
+        if cancelled { break; }
         if !has_git { continue; }
         found += 1;
         match scan_register_project(db, git, &dir, root_id, generation, boot_id) {
@@ -361,7 +377,7 @@ pub fn scan_root(db: &Db, git: &GitRunner, raw_root: &str, boot_id: &str) -> Res
         }
     }
     db.write(|c| {
-        let outcome = if capped { "capped" } else { "completed" };
+        let outcome = if cancelled { "cancelled" } else if capped { "capped" } else { "completed" };
         let finished_at = now_secs().max(now);
         c.execute(
             "UPDATE scan_runs SET outcome=?3, finished_at=?4, dirs_visited=?5, repos_found=?6,
@@ -369,7 +385,7 @@ pub fn scan_root(db: &Db, git: &GitRunner, raw_root: &str, boot_id: &str) -> Res
              WHERE root_id=?1 AND generation=?2",
             params![root_id, generation, outcome, finished_at, visited as i64, found as i64, added as i64, capped],
         )?;
-        if !capped {
+        if !capped && !cancelled {
             c.execute(
                 "UPDATE roots SET last_complete_generation=?2, updated_at=?3
                  WHERE id=?1 AND last_scan_generation=?2",
@@ -379,7 +395,11 @@ pub fn scan_root(db: &Db, git: &GitRunner, raw_root: &str, boot_id: &str) -> Res
         Ok(())
     })?;
     let _ = boot_id;
-    Ok((added as i64, format!("扫描完成：访问 {visited} 目录，发现 {found} 个仓库，新增 {added} 个项目")))
+    Ok((added as i64, if cancelled {
+        format!("扫描已取消：访问 {visited} 个目录，保留已登记项目 {added} 个；未推进完整扫描代次")
+    } else {
+        format!("扫描完成：访问 {visited} 目录，发现 {found} 个仓库，新增 {added} 个项目")
+    }))
 }
 
 /// 登记单个扫描候选；返回是否新登记。已归档项目不静默恢复。
@@ -467,7 +487,7 @@ pub fn archive_project(db: &Db, project_id: i64) -> Result<()> {
     })
 }
 
-/// 重绑：路径/身份变化后，用户显式确认同仓库时追加 rebind 并原子应用。
+/// 重绑：路径/身份变化后，用户显式确认目标仓库时追加 rebind 并原子应用。
 pub fn rebind_project(db: &Db, git: &GitRunner, project_id: i64, new_path: &str, boot_id: &str) -> Result<ProjectRow> {
     let (old_gen, old_key, old_path): (i64, Option<String>, String) = db.write(|c| {
         Ok(c.query_row(
@@ -483,6 +503,11 @@ pub fn rebind_project(db: &Db, git: &GitRunner, project_id: i64, new_path: &str,
     let key = path_key_of(&path)?;
     let now = now_secs();
     let new_gen = old_gen + 1;
+    let rebind_reason = if old_key.as_deref() == Some(repo_key.as_str()) {
+        "relocated"
+    } else {
+        "identity_replaced"
+    };
     db.write(|c| {
         c.execute(
             "INSERT INTO repo_identities(repo_key,volume_serial,file_id_hex,common_dir_display,common_dir_key,
@@ -495,9 +520,9 @@ pub fn rebind_project(db: &Db, git: &GitRunner, project_id: i64, new_path: &str,
         )?;
         c.execute(
             "INSERT INTO identity_rebinds(project_id,old_generation,new_generation,old_repo_key,new_repo_key,
-               old_path_key,new_path_key,new_path_display,created_at,boot_id)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![project_id, old_gen, new_gen, old_key, Some(&repo_key), old_path, key, display, now, boot_id],
+               old_path_key,new_path_key,new_path_display,reason,actor,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'user',?10)",
+            params![project_id, old_gen, new_gen, old_key, Some(&repo_key), old_path, key, display, rebind_reason, now],
         )?;
         c.execute(
             "INSERT INTO identity_checks(project_id,identity_generation,boot_id,checked_at,observed_repo_key,

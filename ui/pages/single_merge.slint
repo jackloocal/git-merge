@@ -1,0 +1,510 @@
+// 06 单项目合并：可视化源 → 目标流向卡片、阶段步骤条与宽敞的执行/结果/日志区。
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, StatusDot, Divider } from "../components/primitives.slint";
+import { GButton } from "../components/buttons.slint";
+import { ComboSelect, DropdownPanel, GCheckBox } from "../components/inputs.slint";
+import { Card, Callout, CollapsibleHint, SectionTitle } from "../components/containers.slint";
+import { Stepper, MergeRunningBanner, ExecLogPanel } from "../components/feedback.slint";
+import { MergeResultCard } from "../components/merge_shared.slint";
+
+export component SingleMergePage inherits Rectangle {
+    callback merge-project-query-changed(string);
+    callback merge-project-chosen(int);
+    callback merge-source-query-changed(string);
+    callback merge-target-query-changed(string);
+    callback merge-source-chosen(int);
+    callback merge-target-chosen(int);
+    callback merge-mode-changed();
+    callback start-merge();
+    callback start-merge-and-push();
+    callback push-result();
+    callback cancel-op();
+
+    private property <length> project-panel-w: min(380px, max(200px, root.width - Theme.space-8));
+    private property <string> action-hint:
+        AppData.busy ? "后台任务执行中，请稍候…" :
+        AppData.merge-options-loading ? "正在加载分支列表…" :
+        AppData.merge-project-selected-label == "" ? "请先搜索并选择项目。" :
+        !AppData.git-ok ? "Git 未就绪：请先在「设置」完成 Git 检测。" :
+        AppData.merge-single-source-index < 0 || AppData.merge-single-target-index < 0 ? "请选择有效的源分支与目标分支。" :
+        AppData.merge-running ? "合并执行中；停止请求不会撤回已派发的远端操作。" :
+        AppData.result-visible && AppData.result-ok && !AppData.can-push-result ? "当前没有可推送的新结果，或远端写入尚未通过门禁。" : "";
+
+    single-dismiss := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clicked => {
+            AppData.merge-project-combo-open = false;
+            AppData.merge-single-source-open = false;
+            AppData.merge-single-target-open = false;
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-4;
+
+        // 页头 + 项目选择
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            Text {
+                text: "单项目合并";
+                color: Theme.t1;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.page-title-size;
+                font-weight: Theme.semibold;
+                horizontal-stretch: AppData.narrow ? 1 : 0;
+                vertical-alignment: center;
+            }
+            if !AppData.narrow : VerticalLayout {
+                alignment: center;
+                Badge { text: "源 → 目标"; tone: "pur"; }
+            }
+            if !AppData.narrow : Rectangle { horizontal-stretch: 1; }
+            if !AppData.narrow : Text { text: "项目"; color: Theme.t3; font-size: Theme.secondary-size; vertical-alignment: center; }
+            project-picker := ComboSelect {
+                width: AppData.narrow ? 168px : (AppData.compact ? 220px : 300px);
+                combo-text <=> AppData.merge-project-combo-text;
+                open: AppData.merge-project-combo-open;
+                placeholder: "搜索项目名称或路径…";
+                query-edited(t) => {
+                    AppData.merge-single-source-open = false;
+                    AppData.merge-single-target-open = false;
+                    root.merge-project-query-changed(t);
+                }
+                toggle-open() => {
+                    AppData.merge-single-source-open = false;
+                    AppData.merge-single-target-open = false;
+                    AppData.merge-project-combo-open = !AppData.merge-project-combo-open;
+                }
+                accepted() => {
+                    AppData.merge-single-source-open = false;
+                    AppData.merge-single-target-open = false;
+                    AppData.merge-project-combo-open = true;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            StatusDot {
+                dot-color: AppData.merge-options-loading ? Theme.acc : (AppData.merge-project-selected-label == "" ? Theme.t3 : Theme.ok);
+                pulse: AppData.merge-options-loading;
+                size: 6px;
+            }
+            Text {
+                text: AppData.merge-project-selected-label == "" ? "请搜索并选择项目" : "已选项目：" + AppData.merge-project-selected-label;
+                color: AppData.merge-project-selected-label == "" ? Theme.t3 : Theme.t2;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.secondary-size;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if AppData.merge-options-loading : Text { text: "加载中…"; color: Theme.info-fg; font-size: Theme.caption-size; vertical-alignment: center; }
+        }
+        if AppData.merge-project-selected-label != "" && AppData.merge-options-status != "" : Text {
+            text: AppData.merge-options-status;
+            color: Theme.t3;
+            font-family: Theme.family-for(self.text);
+            font-size: Theme.caption-size;
+            wrap: word-wrap;
+        }
+
+        // 源 → 目标 可视化流向卡片 + 阶段步骤条
+        Card {
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding: AppData.compact ? Theme.space-3 : Theme.space-4;
+                spacing: Theme.space-3;
+
+                HorizontalLayout {
+                    spacing: 0px;
+
+                    // 源分支卡片（微紫标识）
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        border-radius: Theme.radius-card;
+                        background: Theme.bg-purple-soft;
+                        border-width: Theme.stroke-width;
+                        border-color: Theme.pur-border;
+                        clip: true;
+                        VerticalLayout {
+                            Rectangle { height: 3px; background: Theme.pur; }
+                            VerticalLayout {
+                                padding: Theme.space-3;
+                                spacing: Theme.space-2;
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    Icon { name: "branch"; size: 13px; tint: Theme.pur; }
+                                    Text { text: "源分支 / SOURCE"; color: Theme.t3; font-size: Theme.caption-size; font-weight: Theme.medium; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if AppData.merge-local-source && !AppData.narrow : Badge { text: "本地源"; tone: "pur"; }
+                                }
+                                source-picker := ComboSelect {
+                                    combo-text <=> AppData.merge-single-source-combo-text;
+                                    open: AppData.merge-single-source-open;
+                                    placeholder: "搜索源分支…";
+                                    query-edited(t) => {
+                                        AppData.merge-project-combo-open = false;
+                                        AppData.merge-single-target-open = false;
+                                        AppData.merge-single-source-open = true;
+                                        root.merge-source-query-changed(t);
+                                    }
+                                    toggle-open() => {
+                                        AppData.merge-project-combo-open = false;
+                                        AppData.merge-single-target-open = false;
+                                        AppData.merge-single-source-open = !AppData.merge-single-source-open;
+                                    }
+                                    accepted() => {
+                                        AppData.merge-project-combo-open = false;
+                                        AppData.merge-single-target-open = false;
+                                        AppData.merge-single-source-open = true;
+                                    }
+                                }
+                                Text {
+                                    text: AppData.merge-local-source ? "本地源：refs/heads；仍须先 Fetch" : "远端源：origin 跟踪信息仅供参考，以本次快照为准";
+                                    color: Theme.t3;
+                                    font-family: Theme.family-for(self.text);
+                                    font-size: Theme.caption-size;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    // 连接器
+                    VerticalLayout {
+                        width: AppData.narrow ? 48px : (AppData.compact ? 72px : 104px);
+                        alignment: center;
+                        spacing: Theme.space-1;
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 17px;
+                            background: Theme.bg-card;
+                            border-width: Theme.stroke-width;
+                            border-color: Theme.pur-border;
+                            Icon { x: 9px; y: 9px; name: "merge"; size: 16px; tint: Theme.pur; }
+                        }
+                        if !AppData.narrow : Text {
+                            text: AppData.merge-running ? "计算中" : "合并落地";
+                            color: Theme.t3;
+                            font-size: Theme.caption-size;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    // 目标分支卡片（微蓝标识）
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        border-radius: Theme.radius-card;
+                        background: Theme.bg-accent-soft;
+                        border-width: Theme.stroke-width;
+                        border-color: Theme.acc-border;
+                        clip: true;
+                        VerticalLayout {
+                            Rectangle { height: 3px; background: Theme.acc; }
+                            VerticalLayout {
+                                padding: Theme.space-3;
+                                spacing: Theme.space-2;
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    Icon { name: "branch"; size: 13px; tint: Theme.acc; }
+                                    Text { text: "目标分支 / TARGET"; color: Theme.t3; font-size: Theme.caption-size; font-weight: Theme.medium; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if AppData.merge-remote-baseline && !AppData.narrow : Badge { text: "远端目标"; tone: "info"; }
+                                }
+                                target-picker := ComboSelect {
+                                    combo-text <=> AppData.merge-single-target-combo-text;
+                                    open: AppData.merge-single-target-open;
+                                    placeholder: "搜索目标分支…";
+                                    query-edited(t) => {
+                                        AppData.merge-project-combo-open = false;
+                                        AppData.merge-single-source-open = false;
+                                        AppData.merge-single-target-open = true;
+                                        root.merge-target-query-changed(t);
+                                    }
+                                    toggle-open() => {
+                                        AppData.merge-project-combo-open = false;
+                                        AppData.merge-single-source-open = false;
+                                        AppData.merge-single-target-open = !AppData.merge-single-target-open;
+                                    }
+                                    accepted() => {
+                                        AppData.merge-project-combo-open = false;
+                                        AppData.merge-single-source-open = false;
+                                        AppData.merge-single-target-open = true;
+                                    }
+                                }
+                                Text {
+                                    text: AppData.merge-remote-baseline ? "远端目标：origin 本次 Fetch 快照" : "本地目标：refs/heads";
+                                    color: Theme.t3;
+                                    font-family: Theme.family-for(self.text);
+                                    font-size: Theme.caption-size;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+                Stepper {
+                    steps: ["准备 / Fetch", "隔离计算", "本地落地", "远端推送"];
+                    current: AppData.merge-running
+                        ? (AppData.merge-progress-step <= 1 ? 0 : (AppData.merge-progress-step <= 3 ? 1 : (AppData.merge-progress-step <= 4 ? 2 : 3)))
+                        : (AppData.result-visible ? (AppData.result-ok ? 4 : 2) : -1);
+                    failed: AppData.result-visible && !AppData.result-ok;
+                }
+            }
+        }
+
+        // 下方左右双栏：合并选项 + 合并执行与结果
+        if !AppData.narrow : HorizontalLayout {
+            spacing: Theme.space-4;
+
+            Card {
+                width: AppData.compact ? 244px : 304px;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    alignment: start;
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+                    SectionTitle { text: "合并选项"; }
+                    Rectangle {
+                        background: Theme.bg-subtle;
+                        border-width: Theme.stroke-width;
+                        border-color: Theme.stroke-sub;
+                        border-radius: Theme.radius-control;
+                        VerticalLayout {
+                            padding: Theme.space-3;
+                            spacing: Theme.space-2;
+                            Text { text: "目标基线与源选项"; color: Theme.t2; font-size: Theme.secondary-size; font-weight: Theme.medium; }
+                            GCheckBox {
+                                label: "使用远端基线（推荐；先 Fetch 远端\n再以远端目标为基线）";
+                                checked <=> AppData.merge-remote-baseline;
+                                toggled(v) => { root.merge-mode-changed(); }
+                            }
+                            GCheckBox {
+                                label: "允许无 upstream 的本地源\n（显式确认后以本地源参与合并）";
+                                checked <=> AppData.merge-local-source;
+                                toggled(v) => { root.merge-mode-changed(); }
+                            }
+                        }
+                    }
+                    CollapsibleHint {
+                        summary: "安全机制：先 Fetch · 隔离计算 · 安全落地 · 精确 lease 推送";
+                        icon: "shield";
+                        details: "• 每次合并先 Fetch：即使源已被包含也要 Fetch。失败即阻断，不用缓存代替；先写私有快照 refs/gfm/snap/<tx>/remote/*。\n• 安全落地本地分支：先用 git merge-tree 隔离计算结果并锚定，再按目标分支是否检出安全更新分支与工作区；有未提交变更时拒绝覆盖。\n• 安全推送远端：推送前证明结果为快进，并用冻结的远端旧 OID lease 保护目标引用；不改写历史，支持单独推送已准备结果或一键「合并并推送」。\n• 本地目标：先在内存完成 Fetch + merge-tree 计算并锚定私有引用，再安全更新本地目标分支（目标分支已检出时要求工作区干净）。\n• 远端目标：推送前验证冻结目标和快进关系，以精确旧 OID lease 限制单分支更新；不改写历史。";
+                    }
+                    if AppData.remote-gate-note != "" : Callout {
+                        tone: "warn";
+                        title: "远端写入门禁";
+                        text: AppData.remote-gate-note;
+                    }
+                }
+            }
+
+            // 右侧：执行控制 + 结果卡片 + 终端风格日志
+            Card {
+                horizontal-stretch: 1;
+                max-width: 8192px;
+                min-width: 0px;
+                vertical-stretch: 0;
+                VerticalLayout {
+                    alignment: start;
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        SectionTitle { text: "合并执行与结果"; horizontal-stretch: 1; }
+                        Badge {
+                            text: AppData.git-ok ? "快速档引擎 · " + AppData.git-version : "Git 未就绪";
+                            tone: AppData.git-ok ? "mut" : "warn";
+                        }
+                    }
+
+                    if !AppData.result-visible && !AppData.merge-running : Rectangle {
+                        background: Theme.bg-subtle;
+                        border-width: Theme.stroke-width;
+                        border-color: Theme.stroke-sub;
+                        border-radius: Theme.radius-control;
+                        VerticalLayout {
+                            padding: Theme.space-3;
+                            spacing: Theme.space-1;
+                            Text { text: "等待执行合并"; color: Theme.t1; font-size: Theme.body-size; font-weight: Theme.medium; }
+                            Text {
+                                text: "点击「执行合并」将先 Fetch、计算合并并更新本地目标分支；点击「合并并推送」则同步推送到远端。";
+                                color: Theme.t3;
+                                font-family: Theme.family-for(self.text);
+                                font-size: Theme.secondary-size;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if AppData.merge-running : MergeRunningBanner {
+                        step: AppData.merge-progress-step;
+                        total: AppData.merge-progress-total;
+                        stage: AppData.merge-progress-stage;
+                        cancel-clicked => { root.cancel-op(); }
+                    }
+
+                    if AppData.result-visible : MergeResultCard {}
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        GButton {
+                            text: "执行合并";
+                            icon: "merge";
+                            enabled: !AppData.busy && !AppData.merge-options-loading && AppData.merge-project-selected-label != "" && AppData.merge-single-source-index >= 0 && AppData.merge-single-target-index >= 0;
+                            clicked => { root.start-merge(); }
+                        }
+                        GButton {
+                            text: "合并并推送";
+                            kind: "pri";
+                            icon: "zap";
+                            enabled: !AppData.busy && !AppData.merge-options-loading && AppData.merge-project-selected-label != "" && AppData.merge-single-source-index >= 0 && AppData.merge-single-target-index >= 0;
+                            clicked => { root.start-merge-and-push(); }
+                        }
+                        GButton {
+                            text: "推送远端";
+                            icon: "arrow";
+                            enabled: !AppData.busy && AppData.result-visible && AppData.result-ok && AppData.can-push-result;
+                            clicked => { root.push-result(); }
+                        }
+                    }
+                    if root.action-hint != "" : Text {
+                        text: root.action-hint;
+                        color: Theme.t3;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.caption-size;
+                        wrap: word-wrap;
+                    }
+                    if AppData.merge-running || AppData.merge-exec-log != "" : ExecLogPanel {
+                        log-text: AppData.merge-exec-log;
+                        running: AppData.merge-running;
+                        result-visible: AppData.result-visible;
+                        result-ok: AppData.result-ok;
+                        box-height: 188px;
+                    }
+                }
+            }
+        }
+
+        if AppData.narrow : VerticalLayout {
+            spacing: Theme.space-4;
+            Card {
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+                    SectionTitle { text: "合并选项"; }
+                    Rectangle {
+                        background: Theme.bg-subtle;
+                        border-width: Theme.stroke-width;
+                        border-color: Theme.stroke-sub;
+                        border-radius: Theme.radius-control;
+                        VerticalLayout {
+                            padding: Theme.space-3;
+                            spacing: Theme.space-2;
+                            GCheckBox {
+                                label: "使用远端基线（先 Fetch 远端再以远端目标为基线）";
+                                checked <=> AppData.merge-remote-baseline;
+                                toggled(v) => { root.merge-mode-changed(); }
+                            }
+                            GCheckBox {
+                                label: "允许无 upstream 的本地源";
+                                checked <=> AppData.merge-local-source;
+                                toggled(v) => { root.merge-mode-changed(); }
+                            }
+                        }
+                    }
+                    CollapsibleHint {
+                        summary: "安全机制：先 Fetch · 隔离计算 · 安全落地 · 精确 lease 推送";
+                        icon: "shield";
+                        details: "每次合并先 Fetch，失败即阻断；git merge-tree 隔离计算并锚定私有引用；本地更新要求目标已检出时工作区干净；远端推送验证快进并以冻结旧 OID lease 保护。";
+                    }
+                    if AppData.remote-gate-note != "" : Callout { tone: "warn"; title: "远端写入门禁"; text: AppData.remote-gate-note; }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        SectionTitle { text: "合并执行与结果"; horizontal-stretch: 1; }
+                        Badge { text: AppData.git-ok ? "Git 就绪" : "Git 未就绪"; tone: AppData.git-ok ? "mut" : "warn"; }
+                    }
+                    if !AppData.result-visible && !AppData.merge-running : Text {
+                        text: "等待执行合并：先 Fetch 并计算，再选择本地落地或推送远端。";
+                        color: Theme.t3;
+                        font-size: Theme.secondary-size;
+                        wrap: word-wrap;
+                    }
+                    if AppData.merge-running : MergeRunningBanner {
+                        step: AppData.merge-progress-step;
+                        total: AppData.merge-progress-total;
+                        stage: AppData.merge-progress-stage;
+                        cancel-clicked => { root.cancel-op(); }
+                    }
+                    if AppData.result-visible : MergeResultCard {}
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        GButton { text: "执行合并"; icon: "merge"; enabled: !AppData.busy && !AppData.merge-options-loading && AppData.merge-project-selected-label != "" && AppData.merge-single-source-index >= 0 && AppData.merge-single-target-index >= 0; clicked => { root.start-merge(); } }
+                        GButton { text: "合并并推送"; kind: "pri"; icon: "zap"; enabled: !AppData.busy && !AppData.merge-options-loading && AppData.merge-project-selected-label != "" && AppData.merge-single-source-index >= 0 && AppData.merge-single-target-index >= 0; clicked => { root.start-merge-and-push(); } }
+                    }
+                    GButton {
+                        text: "推送远端";
+                        icon: "arrow";
+                        enabled: !AppData.busy && AppData.result-visible && AppData.result-ok && AppData.can-push-result;
+                        clicked => { root.push-result(); }
+                    }
+                    if root.action-hint != "" : Text { text: root.action-hint; color: Theme.t3; font-size: Theme.caption-size; wrap: word-wrap; }
+                    if AppData.merge-running || AppData.merge-exec-log != "" : ExecLogPanel {
+                        log-text: AppData.merge-exec-log;
+                        running: AppData.merge-running;
+                        result-visible: AppData.result-visible;
+                        result-ok: AppData.result-ok;
+                        box-height: 170px;
+                    }
+                }
+            }
+        }
+    }
+
+    // 页内覆盖层：源分支 / 目标分支 / 项目。严禁改为 PopupWindow。
+    if AppData.merge-single-source-open : source-panel := DropdownPanel {
+        x: clamp(source-picker.panel-anchor-x - single-dismiss.absolute-position.x, 0px, max(0px, root.width - source-picker.width));
+        y: source-picker.panel-anchor-y - single-dismiss.absolute-position.y + source-picker.height + 4px;
+        width: source-picker.width;
+        options: AppData.merge-single-source-options;
+        selected: AppData.merge-single-source-combo-text;
+        empty-text: AppData.merge-project-selected-label == "" ? "请先选择项目" : "该项目暂无此类型分支";
+        chosen(i) => { AppData.merge-single-source-open = false; root.merge-source-chosen(i); }
+    }
+    if AppData.merge-single-target-open : target-panel := DropdownPanel {
+        x: clamp(target-picker.panel-anchor-x - single-dismiss.absolute-position.x, 0px, max(0px, root.width - target-picker.width));
+        y: target-picker.panel-anchor-y - single-dismiss.absolute-position.y + target-picker.height + 4px;
+        width: target-picker.width;
+        options: AppData.merge-single-target-options;
+        selected: AppData.merge-single-target-combo-text;
+        empty-text: AppData.merge-project-selected-label == "" ? "请先选择项目" : "该项目暂无此类型分支";
+        chosen(i) => { AppData.merge-single-target-open = false; root.merge-target-chosen(i); }
+    }
+    if AppData.merge-project-combo-open : DropdownPanel {
+        x: clamp(project-picker.panel-anchor-x - single-dismiss.absolute-position.x - (root.project-panel-w - project-picker.width), 0px, max(0px, root.width - root.project-panel-w));
+        y: project-picker.panel-anchor-y - single-dismiss.absolute-position.y + project-picker.height + 4px;
+        width: root.project-panel-w;
+        options: AppData.merge-project-options;
+        selected: AppData.merge-project-combo-text;
+        chosen(i) => { AppData.merge-project-combo-open = false; root.merge-project-chosen(i); }
+    }
+}

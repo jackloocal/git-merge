@@ -156,15 +156,18 @@ fn hwnd(window: &impl HasWindowHandle) -> Option<HWND> {
     }
 }
 
-pub(crate) async fn configure_window(window: &slint::Window, background: slint::Color, text: slint::Color) -> bool {
+fn is_dark_surface(color: slint::Color) -> bool {
+    (color.red() as u32) + (color.green() as u32) + (color.blue() as u32) < 300
+}
+
+fn apply_caption_colors(hwnd: HWND, native: &slint::winit_030::winit::window::Window, background: slint::Color, text: slint::Color) {
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute,
     };
 
-    let Ok(native) = window.winit_window().await else { return false };
-    let Some(hwnd) = hwnd(native.as_ref()) else { return true };
-    fit_initial_window(&native, hwnd);
-    if high_contrast() { return true }
+    // Keep winit's own chrome theme in sync (covers Windows 10 where DWMWA_CAPTION_COLOR is unsupported).
+    native.set_theme(Some(if is_dark_surface(background) { Theme::Dark } else { Theme::Light }));
+    if high_contrast() { return; }
     let colorref = |color: slint::Color| u32::from_le_bytes([color.red(), color.green(), color.blue(), 0]);
     let bg = colorref(background);
     let fg = colorref(text);
@@ -175,6 +178,21 @@ pub(crate) async fn configure_window(window: &slint::Window, background: slint::
             let _ = DwmSetWindowAttribute(hwnd.0, DWMWA_TEXT_COLOR as u32, (&fg as *const u32).cast(), size);
         }
     }
+}
+
+pub(crate) async fn configure_window(window: &slint::Window, background: slint::Color, text: slint::Color) -> bool {
+    let Ok(native) = window.winit_window().await else { return false };
+    let Some(hwnd) = hwnd(native.as_ref()) else { return true };
+    fit_initial_window(&native, hwnd);
+    apply_caption_colors(hwnd, native.as_ref(), background, text);
+    true
+}
+
+/// 主题切换时动态刷新标题栏（DWM caption colors + winit chrome theme），不重新适配窗口大小。
+pub(crate) async fn refresh_caption_colors(window: &slint::Window, background: slint::Color, text: slint::Color) -> bool {
+    let Ok(native) = window.winit_window().await else { return false };
+    let Some(hwnd) = hwnd(native.as_ref()) else { return true };
+    apply_caption_colors(hwnd, native.as_ref(), background, text);
     true
 }
 

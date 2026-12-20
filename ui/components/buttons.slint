@@ -1,0 +1,192 @@
+// 按钮与分段控制器：统一的圆角、焦点环、禁用可读性与 120ms 过渡。
+import { Theme } from "../theme.slint";
+import { Icon } from "primitives.slint";
+import { HintArea } from "table.slint";
+
+export component GButton inherits Rectangle {
+    in property <string> text;
+    in property <string> kind: "default"; // default | pri | ghost | danger | link | icon
+    in property <string> icon: "";
+    in property <bool> enabled: true;
+    in property <bool> icon-only: false;
+    in property <string> tip: "";
+    callback clicked;
+
+    forward-focus: button-focus;
+    accessible-role: button;
+    accessible-label: root.text == "" ? (root.tip == "" ? root.icon : root.tip) : root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    private property <bool> is-icon: root.icon-only || root.kind == "icon";
+    private property <bool> is-link: root.kind == "link";
+    private property <bool> is-ghost: root.kind == "ghost" || root.kind == "icon";
+    private property <color> foreground:
+        !root.enabled ? Theme.text-disabled :
+        root.kind == "pri" || root.kind == "danger" ? Theme.on-accent :
+        root.is-link ? Theme.link :
+        root.kind == "default" ? Theme.t1 :
+        ta.has-hover || button-focus.has-focus ? Theme.t1 : Theme.t2;
+
+    height: Theme.button-height;
+    min-width: root.is-icon ? Theme.button-height : 0px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-control;
+    border-width: (root.is-ghost || root.is-link) && !button-focus.has-focus && !(root.kind == "default") ? 0px : Theme.stroke-width;
+    border-color:
+        !root.enabled ? Theme.stroke :
+        button-focus.has-focus && root.enabled ? Theme.acc :
+        root.kind == "pri" ? Theme.acc-solid :
+        root.kind == "danger" ? Theme.err-solid :
+        root.is-link || root.is-ghost ? Theme.stroke :
+        Theme.stroke-control;
+    background:
+        !root.enabled ? (root.kind == "pri" || root.kind == "danger" ? Theme.bg-disabled : (root.is-ghost || root.is-link ? transparent : Theme.bg-disabled)) :
+        root.kind == "pri" ? (ta.pressed ? Theme.acc-solid-p : (ta.has-hover ? Theme.acc-solid-h : Theme.acc-solid)) :
+        root.kind == "danger" ? (ta.pressed ? Theme.err-solid-pressed : (ta.has-hover ? Theme.err-solid-hover : Theme.err-solid)) :
+        root.is-link ? (ta.pressed ? Theme.bg-active : (ta.has-hover ? Theme.bg-accent-soft : transparent)) :
+        root.is-ghost ? (ta.pressed ? Theme.bg-active : (ta.has-hover ? Theme.bg-hover : transparent)) :
+        (ta.pressed ? Theme.bg-active : (ta.has-hover ? Theme.bg-hover : Theme.bg-card));
+    animate background, border-color { duration: Theme.motion-fast; }
+
+    HorizontalLayout {
+        padding-left: root.is-icon ? (Theme.button-height - Theme.icon-size) / 2 : (root.is-link ? Theme.space-1 : (root.is-ghost ? Theme.space-2 : Theme.space-3));
+        padding-right: root.is-icon ? (Theme.button-height - Theme.icon-size) / 2 : (root.is-link ? Theme.space-1 : (root.is-ghost ? Theme.space-2 : Theme.space-3));
+        spacing: Theme.space-2;
+        alignment: center;
+        if root.icon != "" : VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                tint: root.foreground;
+                size: Theme.icon-size;
+            }
+        }
+        if !root.is-icon && root.text != "" : Text {
+            text: root.text;
+            color: root.foreground;
+            font-family: Theme.family-for(self.text);
+            font-size: Theme.secondary-size;
+            font-weight: Theme.medium;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := HintArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        hint: root.tip;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => {
+            if root.enabled {
+                button-focus.focus();
+                root.clicked();
+            }
+        }
+    }
+
+    button-focus := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+component SegmentItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback picked;
+
+    forward-focus: seg-focus;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.picked(); } }
+
+    height: Theme.button-height - 6px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-small + 1px;
+    border-width: Theme.stroke-width;
+    border-color: root.active ? Theme.stroke : transparent;
+    background: !root.enabled ? transparent : root.active ? Theme.bg-card : (seg-ta.has-hover ? Theme.bg-hover : transparent);
+    animate background, border-color { duration: Theme.motion-fast; }
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-1;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: !root.enabled ? Theme.text-disabled : root.active ? Theme.t1 : (seg-ta.has-hover ? Theme.t1 : Theme.t2);
+            font-family: Theme.family-for(self.text);
+            font-size: Theme.secondary-size;
+            font-weight: root.active ? Theme.medium : Theme.regular;
+            vertical-alignment: center;
+        }
+    }
+
+    seg-ta := HintArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => {
+            seg-focus.focus();
+            root.picked();
+        }
+    }
+
+    seg-focus := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.picked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component SegmentedControl inherits Rectangle {
+    in property <[string]> model: [];
+    in property <int> current: 0;
+    in property <bool> enabled: true;
+    callback changed(int);
+
+    height: Theme.button-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    min-width: 0px;
+    border-radius: Theme.radius-control + 1px;
+    background: Theme.bg-subtle;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for opt[i] in root.model : SegmentItem {
+            label: opt;
+            active: i == root.current;
+            enabled: root.enabled;
+            picked => { root.changed(i); }
+        }
+    }
+}

@@ -1,0 +1,129 @@
+// 表格 / 文本原语与全局悬停提示。
+import { Theme } from "../theme.slint";
+
+export global HoverTip {
+    in-out property <string> text;
+    in-out property <length> left;
+    in-out property <length> top;
+    in-out property <length> bottom;
+    in-out property <bool> shown;
+    public function dismiss() {
+        text = "";
+        shown = false;
+    }
+}
+
+export component HintArea inherits TouchArea {
+    in property <string> hint;
+    changed has-hover => {
+        if self.has-hover && root.hint != "" {
+            HoverTip.shown = false;
+            HoverTip.left = self.absolute-position.x + self.mouse-x;
+            HoverTip.top = self.absolute-position.y;
+            HoverTip.bottom = self.absolute-position.y + self.height;
+            HoverTip.text = root.hint;
+        } else if HoverTip.text == root.hint {
+            HoverTip.dismiss();
+        }
+    }
+    changed pressed => { if self.pressed { HoverTip.dismiss(); } }
+    changed hint => { if self.has-hover { HoverTip.dismiss(); } }
+}
+
+export component CellText inherits Text {
+    in property <bool> mono: false;
+    font-family: root.mono ? Theme.mono-for(self.text) : Theme.family-for(self.text);
+    font-size: Theme.body-size;
+    color: Theme.t1;
+    min-width: 0px;
+    overflow: elide;
+    vertical-alignment: center;
+    HintArea {
+        enabled: root.preferred-width > root.width;
+        hint: root.text;
+    }
+}
+
+export component DataTableHeader inherits Text {
+    font-size: Theme.caption-size;
+    font-weight: Theme.medium;
+    font-family: Theme.cjk-family;
+    vertical-alignment: center;
+    color: Theme.t2;
+    overflow: elide;
+    min-width: 0px;
+}
+
+export component DataTableRow inherits Rectangle {
+    in property <bool> selected: false;
+    in property <bool> interactive: true;
+    in property <length> row-height: Theme.table-row-height;
+    in property <bool> show-separator: true;
+    callback clicked();
+    height: root.row-height;
+    vertical-stretch: 0;
+    background: root.selected ? Theme.bg-selected : (ta.has-hover && root.interactive ? Theme.bg-hover : transparent);
+    animate background { duration: Theme.motion-fast; }
+
+    if root.selected : Rectangle {
+        x: 0px;
+        y: Theme.space-2;
+        width: 3px;
+        height: root.height - Theme.space-4;
+        border-radius: 2px;
+        background: Theme.acc;
+    }
+
+    ta := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => { if root.interactive { root.clicked(); } }
+    }
+
+    HorizontalLayout {
+        height: 100%;
+        padding-left: Theme.space-4;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-2;
+        @children
+    }
+
+    if root.show-separator : Rectangle {
+        x: Theme.space-3;
+        y: root.height - Theme.stroke-width;
+        width: parent.width - Theme.space-6;
+        height: Theme.stroke-width;
+        background: Theme.stroke-sub;
+    }
+}
+
+export component KVRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> value-color: Theme.t1;
+    in property <bool> mono: false;
+    spacing: Theme.space-4;
+    min-width: 0px;
+    Text {
+        text: root.label;
+        color: Theme.t3;
+        font-family: Theme.cjk-family;
+        font-size: Theme.secondary-size;
+        width: 116px;
+        vertical-alignment: top;
+    }
+    Text {
+        text: root.value == "" ? "—" : root.value;
+        font-family: root.mono ? Theme.mono-for(self.text) : Theme.family-for(self.text);
+        color: root.value-color;
+        font-size: Theme.body-size;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        wrap: word-wrap;
+        vertical-alignment: top;
+    }
+}

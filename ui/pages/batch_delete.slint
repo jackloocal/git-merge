@@ -1,0 +1,527 @@
+// 09 批量删除：步骤进度条 + 项目勾选 / 分支选择 / 预检结果；危险确认由全局 ModalDialog 承载。
+import { ListView } from "std-widgets.slint";
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, StatusDot, BranchPill, CodeTag, Divider } from "../components/primitives.slint";
+import { GButton, SegmentedControl } from "../components/buttons.slint";
+import { ComboSelect, DropdownPanel, SelectBox, GCheckBox } from "../components/inputs.slint";
+import { DataTableRow, CellText } from "../components/table.slint";
+import { Card, Callout, PageHeader, SectionTitle } from "../components/containers.slint";
+import { Stepper } from "../components/feedback.slint";
+
+component DeleteProjectList inherits Rectangle {
+    callback delete-toggle-project(int);
+    callback delete-select-all(bool);
+
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke;
+    border-radius: Theme.radius-card;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.shadow-color;
+    clip: true;
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-3;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-2;
+            SectionTitle { text: "1. 选择项目"; horizontal-stretch: 1; }
+            Badge { text: "已选 \{AppData.delete-project-count}"; tone: "info"; dot: AppData.delete-project-count > 0; }
+        }
+        HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-2;
+            GButton {
+                text: "全选有效项目";
+                kind: "ghost";
+                icon: "check";
+                enabled: !AppData.busy && !AppData.delete-loading && !AppData.delete-running && AppData.delete-projects.length > 0;
+                clicked => { root.delete-select-all(true); }
+            }
+            GButton {
+                text: "清空";
+                kind: "ghost";
+                enabled: !AppData.busy && !AppData.delete-loading && !AppData.delete-running && AppData.delete-project-count > 0;
+                clicked => { root.delete-select-all(false); }
+            }
+        }
+        Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+        if AppData.delete-projects.length == 0 : VerticalLayout {
+            padding: Theme.space-4;
+            Text {
+                text: "暂无项目，请先在「项目管理」添加仓库。";
+                color: Theme.t3;
+                font-size: Theme.secondary-size;
+                wrap: word-wrap;
+            }
+        }
+
+        if AppData.delete-projects.length > 0 : ListView {
+            height: min(330px, max(120px, AppData.delete-projects.length * 58px));
+            horizontal-scrollbar-policy: always-off;
+            for p in AppData.delete-projects : DataTableRow {
+                interactive: false;
+                selected: p.selected;
+                row-height: p.enabled ? 56px : 74px;
+                VerticalLayout {
+                    width: 28px;
+                    alignment: center;
+                    GCheckBox {
+                        checked: p.selected;
+                        enabled: p.enabled && !AppData.busy && !AppData.delete-loading && !AppData.delete-running;
+                        toggled(_) => { root.delete-toggle-project(p.id); }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    spacing: 1px;
+                    CellText { text: p.name; color: p.enabled ? Theme.t1 : Theme.t3; font-weight: Theme.medium; }
+                    CellText { text: p.path; mono: true; color: Theme.t2; font-size: Theme.caption-size; }
+                    if !p.enabled : CellText { text: p.status; color: Theme.warn-fg; font-size: Theme.caption-size; }
+                }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; min-height: 0px; }
+        Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+        VerticalLayout {
+            padding: Theme.space-3;
+            Text {
+                text: "分支列表会随所选项目更新；某个项目没有该分支时，会在检查结果中单独标明。";
+                color: Theme.t3;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.caption-size;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component DeleteBranchPanel inherits Rectangle {
+    callback delete-scope-changed(int);
+    callback delete-remote-chosen(int);
+    callback delete-query-changed(string);
+    callback delete-branch-chosen(int);
+    callback delete-refresh();
+    callback delete-preflight();
+
+    private property <bool> remote-open: false;
+    private property <string> remote-text:
+        AppData.delete-remote-index >= 0 && AppData.delete-remote-index < AppData.delete-remote-options.length
+            ? AppData.delete-remote-options[AppData.delete-remote-index] : "";
+    private property <length> remote-overlay-x: Theme.space-4;
+    private property <length> remote-overlay-y: 0px;
+    private property <length> remote-overlay-w: 0px;
+    private property <length> branch-overlay-x: Theme.space-4;
+    private property <length> branch-overlay-y: 0px;
+    private property <length> branch-overlay-w: 0px;
+
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke;
+    border-radius: Theme.radius-card;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.shadow-color;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    vertical-stretch: 0;
+
+    panel-dismiss := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clicked => {
+            root.remote-open = false;
+            AppData.delete-branch-open = false;
+        }
+    }
+
+    VerticalLayout {
+        alignment: start;
+        padding: Theme.space-4;
+        spacing: Theme.space-3;
+
+        SectionTitle { text: "2. 选择待删除分支"; }
+
+        VerticalLayout {
+            spacing: Theme.space-1;
+            Text { text: "删除范围"; color: Theme.t2; font-size: Theme.secondary-size; font-weight: Theme.medium; }
+            SegmentedControl {
+                model: ["本地分支", "远端分支"];
+                current: AppData.delete-scope-index;
+                enabled: !AppData.busy && !AppData.delete-loading && !AppData.delete-running;
+                changed(i) => {
+                    root.remote-open = false;
+                    root.delete-scope-changed(i);
+                }
+            }
+        }
+
+        if AppData.delete-scope-index == 1 : VerticalLayout {
+            spacing: Theme.space-1;
+            Text { text: "远端名称"; color: Theme.t2; font-size: Theme.secondary-size; font-weight: Theme.medium; }
+            remote-picker := SelectBox {
+                text: root.remote-text;
+                open: root.remote-open;
+                enabled: !AppData.busy && !AppData.delete-loading && !AppData.delete-running && AppData.delete-remote-options.length > 0;
+                placeholder: "请选择远端名称";
+                toggle-open() => {
+                    root.remote-overlay-x = remote-picker.panel-anchor-x - panel-dismiss.absolute-position.x;
+                    root.remote-overlay-y = remote-picker.panel-anchor-y - panel-dismiss.absolute-position.y + remote-picker.height + Theme.space-1;
+                    root.remote-overlay-w = remote-picker.width;
+                    root.remote-open = !root.remote-open;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: Theme.space-1;
+            Text { text: "分支名称（从实际分支中选择）"; color: Theme.t2; font-size: Theme.secondary-size; font-weight: Theme.medium; }
+            branch-picker := ComboSelect {
+                combo-text <=> AppData.delete-branch-text;
+                open: AppData.delete-branch-open;
+                enabled: !AppData.busy && !AppData.delete-loading && !AppData.delete-running && AppData.delete-project-count > 0;
+                placeholder: AppData.delete-project-count == 0 ? "请先勾选项目" : "搜索或下拉选择分支…";
+                query-edited(t) => { root.delete-query-changed(t); }
+                toggle-open() => {
+                    root.branch-overlay-x = branch-picker.panel-anchor-x - panel-dismiss.absolute-position.x;
+                    root.branch-overlay-y = branch-picker.panel-anchor-y - panel-dismiss.absolute-position.y + branch-picker.height + Theme.space-1;
+                    root.branch-overlay-w = branch-picker.width;
+                    AppData.delete-branch-open = !AppData.delete-branch-open;
+                }
+                accepted() => {
+                    root.branch-overlay-x = branch-picker.panel-anchor-x - panel-dismiss.absolute-position.x;
+                    root.branch-overlay-y = branch-picker.panel-anchor-y - panel-dismiss.absolute-position.y + branch-picker.height + Theme.space-1;
+                    root.branch-overlay-w = branch-picker.width;
+                    AppData.delete-branch-open = true;
+                }
+            }
+            if AppData.delete-selected-branch == "" : Text {
+                text: "输入仅用于搜索，请从下拉列表选择分支。";
+                color: Theme.t3;
+                font-size: Theme.secondary-size;
+                wrap: word-wrap;
+            }
+            if AppData.delete-selected-branch != "" : HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                Text { text: "已选分支："; color: Theme.t2; font-size: Theme.secondary-size; vertical-alignment: center; }
+                BranchPill { branch: AppData.delete-selected-branch; tone: "info"; }
+            }
+        }
+
+        Callout {
+            tone: "info";
+            text: AppData.delete-scope-index == 0
+                ? "本地分支须已合并进当前 HEAD，且未在任何 Worktree 检出。main / master / develop 受保护。\n执行期间请勿在其他工具中切换分支或变更 Worktree。"
+                : "main / master / develop 和远端默认分支受保护。\n删除前会核对远端分支的提交，预检后发生变化时会拒绝删除。";
+        }
+
+        Rectangle {
+            background: Theme.bg-subtle;
+            border-width: Theme.stroke-width;
+            border-color: Theme.stroke-sub;
+            border-radius: Theme.radius-control;
+            HorizontalLayout {
+                padding: Theme.space-2 + 1px;
+                spacing: Theme.space-2;
+                VerticalLayout {
+                    alignment: center;
+                    StatusDot {
+                        dot-color: AppData.delete-running ? Theme.warn : (AppData.delete-loading ? Theme.acc : Theme.t3);
+                        pulse: AppData.delete-loading || AppData.delete-running;
+                        size: 6px;
+                    }
+                }
+                Text {
+                    text: AppData.delete-status;
+                    color: Theme.t2;
+                    font-family: Theme.family-for(self.text);
+                    font-size: Theme.body-size;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            GButton {
+                text: AppData.delete-loading ? "加载中…" : "刷新分支";
+                icon: "refresh";
+                enabled: !AppData.busy && !AppData.delete-loading && !AppData.delete-running && AppData.delete-project-count > 0;
+                clicked => { root.delete-refresh(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            GButton {
+                text: "检查所选分支";
+                kind: "pri";
+                icon: "shield";
+                enabled: !AppData.busy && !AppData.delete-loading && !AppData.delete-running && AppData.delete-project-count > 0 && AppData.delete-selected-branch != "";
+                clicked => { root.delete-preflight(); }
+            }
+        }
+
+        if !AppData.git-ok : Text {
+            text: "Git 未就绪：预检与删除被禁用，请先在「设置」完成 Git 检测。";
+            color: Theme.warn-fg;
+            font-size: Theme.caption-size;
+            wrap: word-wrap;
+        }
+        if AppData.git-ok && AppData.delete-project-count == 0 : Text {
+            text: "请先在左侧勾选至少一个有效项目。";
+            color: Theme.t3;
+            font-size: Theme.caption-size;
+            wrap: word-wrap;
+        }
+        if AppData.git-ok && AppData.delete-project-count > 0 && AppData.delete-selected-branch == "" : Text {
+            text: "请从下拉列表选择待删除分支；手动输入不会生效。";
+            color: Theme.t3;
+            font-size: Theme.caption-size;
+            wrap: word-wrap;
+        }
+    }
+
+    // 页内自绘下拉覆盖层：绝对定位，不挤压下方内容，也不使用独立 PopupWindow。
+    if root.remote-open : DropdownPanel {
+        x: clamp(root.remote-overlay-x, 0px, max(0px, root.width - root.remote-overlay-w));
+        y: root.remote-overlay-y;
+        width: root.remote-overlay-w;
+        options: AppData.delete-remote-options;
+        selected: root.remote-text;
+        empty-text: "暂无可用远端";
+        chosen(i) => {
+            root.remote-open = false;
+            root.delete-remote-chosen(i);
+        }
+    }
+    if AppData.delete-branch-open && !AppData.delete-running && !AppData.delete-loading && !AppData.busy : DropdownPanel {
+        x: clamp(root.branch-overlay-x, 0px, max(0px, root.width - root.branch-overlay-w));
+        y: root.branch-overlay-y;
+        width: root.branch-overlay-w;
+        options: AppData.delete-branch-options;
+        selected: AppData.delete-branch-text;
+        empty-text: AppData.delete-project-count == 0 ? "请先勾选项目" : "没有匹配分支，可刷新后重试";
+        chosen(i) => {
+            AppData.delete-branch-open = false;
+            root.delete-branch-chosen(i);
+        }
+    }
+}
+
+export component BatchDeletePage inherits VerticalLayout {
+    callback delete-toggle-project(int);
+    callback delete-select-all(bool);
+    callback delete-scope-changed(int);
+    callback delete-remote-chosen(int);
+    callback delete-query-changed(string);
+    callback delete-branch-chosen(int);
+    callback delete-refresh();
+    callback delete-preflight();
+    callback delete-cancel();
+
+    vertical-stretch: 0;
+    spacing: Theme.space-4;
+
+    PageHeader {
+        title: "批量删除分支";
+        subtitle: "勾选项目 → 选择真实分支 → 检查各项目 → 确认删除；删除不会自动回滚。";
+        Badge { text: "已选 \{AppData.delete-project-count} 项目"; tone: "info"; dot: AppData.delete-project-count > 0; }
+        Badge { text: "\{AppData.delete-ready-count} 项可删除"; tone: AppData.delete-ready-count > 0 ? "warn" : "mut"; }
+    }
+
+    Card {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-3;
+            padding-bottom: Theme.space-3;
+            Stepper {
+                steps: ["选择项目", "选择分支", "预检", "确认执行"];
+                current: AppData.delete-project-count == 0 ? 0
+                    : AppData.delete-selected-branch == "" ? 1
+                    : AppData.delete-rows.length == 0 || (AppData.delete-ready-count == 0 && !AppData.delete-running) ? 2 : 3;
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-4;
+        if !AppData.narrow : HorizontalLayout {
+            spacing: Theme.space-4;
+            DeleteProjectList {
+                width: 300px;
+                delete-toggle-project(id) => { root.delete-toggle-project(id); }
+                delete-select-all(all) => { root.delete-select-all(all); }
+            }
+            DeleteBranchPanel {
+                horizontal-stretch: 1;
+                max-width: 8192px;
+                delete-scope-changed(i) => { root.delete-scope-changed(i); }
+                delete-remote-chosen(i) => { root.delete-remote-chosen(i); }
+                delete-query-changed(q) => { root.delete-query-changed(q); }
+                delete-branch-chosen(i) => { root.delete-branch-chosen(i); }
+                delete-refresh => { root.delete-refresh(); }
+                delete-preflight => { root.delete-preflight(); }
+            }
+        }
+        if AppData.narrow : VerticalLayout {
+            spacing: Theme.space-4;
+            DeleteProjectList {
+                horizontal-stretch: 1;
+                delete-toggle-project(id) => { root.delete-toggle-project(id); }
+                delete-select-all(all) => { root.delete-select-all(all); }
+            }
+            DeleteBranchPanel {
+                horizontal-stretch: 1;
+                max-width: 8192px;
+                delete-scope-changed(i) => { root.delete-scope-changed(i); }
+                delete-remote-chosen(i) => { root.delete-remote-chosen(i); }
+                delete-query-changed(q) => { root.delete-query-changed(q); }
+                delete-branch-chosen(i) => { root.delete-branch-chosen(i); }
+                delete-refresh => { root.delete-refresh(); }
+                delete-preflight => { root.delete-preflight(); }
+            }
+        }
+    }
+
+    // 3. 检查与执行结果
+    Card {
+        vertical-stretch: 0;
+        clip: true;
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                padding-top: Theme.space-3;
+                padding-bottom: Theme.space-3;
+                spacing: Theme.space-2;
+                SectionTitle { text: "3. 检查与执行结果"; horizontal-stretch: 1; }
+                if AppData.delete-running : Badge { text: "正在删除"; tone: "warn"; dot: true; }
+                if AppData.delete-loading : Badge { text: "加载 / 预检中"; tone: "info"; dot: true; }
+                Badge { text: "\{AppData.delete-ready-count} 个可删除"; tone: AppData.delete-ready-count > 0 ? "warn" : "mut"; }
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+            if AppData.delete-rows.length == 0 : VerticalLayout {
+                padding: Theme.space-4;
+                Text {
+                    text: AppData.delete-loading ? "正在读取各项目的实际分支，请稍候…" : "选择分支并点击「检查所选分支」，这里将列出各项目的分支、提交和检查结果。";
+                    color: Theme.t3;
+                    font-family: Theme.family-for(self.text);
+                    font-size: Theme.secondary-size;
+                    wrap: word-wrap;
+                }
+            }
+
+            if AppData.delete-rows.length > 0 : ListView {
+                height: min(AppData.narrow ? 320px : 380px, max(128px, AppData.delete-rows.length * 132px));
+                horizontal-scrollbar-policy: always-off;
+                for r in AppData.delete-rows : Rectangle {
+                    height: max(124px, delete-row-content.preferred-height + Theme.space-3);
+                    delete-row-content := VerticalLayout {
+                        padding-left: Theme.space-4;
+                        padding-right: Theme.space-4;
+                        padding-top: Theme.space-2;
+                        padding-bottom: Theme.space-2;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            CellText { text: r.project; horizontal-stretch: 1; font-weight: Theme.medium; }
+                            Badge { text: r.status; tone: r.tone == "ok" ? "ok" : (r.tone == "err" ? "err" : (r.tone == "warn" ? "warn" : "mut")); }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            alignment: start;
+                            Text { text: "分支"; color: Theme.t3; font-size: Theme.caption-size; width: 54px; vertical-alignment: center; }
+                            if r.ref-name == "" : Text { text: "—"; color: Theme.t3; font-size: Theme.secondary-size; vertical-alignment: center; }
+                            if r.ref-name != "" : BranchPill { branch: r.ref-name; tone: "info"; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            alignment: start;
+                            Text { text: "预检提交"; color: Theme.t3; font-size: Theme.caption-size; width: 54px; vertical-alignment: center; }
+                            if r.old-oid == "" : Text { text: "—"; color: Theme.t3; font-size: Theme.secondary-size; vertical-alignment: center; }
+                            if r.old-oid != "" : CodeTag { text: r.old-oid; tone: "mut"; }
+                        }
+                        if r.endpoint != "" : HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Text { text: "端点"; color: Theme.t3; font-size: Theme.caption-size; width: 54px; vertical-alignment: center; }
+                            Text {
+                                text: r.endpoint;
+                                color: Theme.t2;
+                                font-family: Theme.mono-for(self.text);
+                                font-size: Theme.caption-size;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Text {
+                            text: r.detail;
+                            color: r.tone == "err" ? Theme.err-fg : Theme.t2;
+                            font-family: Theme.family-for(self.text);
+                            font-size: Theme.secondary-size;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Rectangle {
+                        x: Theme.space-4;
+                        y: parent.height - Theme.stroke-width;
+                        width: parent.width - Theme.space-8;
+                        height: Theme.stroke-width;
+                        background: Theme.stroke-sub;
+                    }
+                }
+            }
+
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            HorizontalLayout {
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                padding-top: Theme.space-3;
+                padding-bottom: Theme.space-3;
+                spacing: Theme.space-2;
+                if AppData.delete-running : Text {
+                    text: "正在逐项删除；停止后会保留已完成结果。";
+                    color: Theme.warn-fg;
+                    font-size: Theme.secondary-size;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if AppData.delete-running || AppData.delete-loading : GButton {
+                    text: AppData.delete-running ? "停止后续删除" : "取消加载 / 预检";
+                    icon: "clear";
+                    clicked => { root.delete-cancel(); }
+                }
+                if !AppData.delete-running : GButton {
+                    text: "审阅并确认删除";
+                    kind: "danger";
+                    icon: "trash";
+                    enabled: AppData.delete-can-review && !AppData.busy && !AppData.delete-loading && AppData.delete-ready-count > 0;
+                    clicked => {
+                        AppData.delete-confirm-text = "";
+                        AppData.delete-confirm-open = true;
+                    }
+                }
+            }
+        }
+    }
+}

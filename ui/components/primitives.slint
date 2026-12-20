@@ -1,0 +1,237 @@
+// 基础视觉原语：图标、状态点、徽标、分支胶囊、等宽标签与分隔线。
+import { Theme } from "../theme.slint";
+
+export component Icon inherits Image {
+    in property <string> name;
+    in property <color> tint: Theme.t2;
+    in property <length> size: Theme.icon-size;
+    width: root.size;
+    height: root.size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    image-fit: contain;
+    colorize: root.tint;
+    source:
+        root.name == "logo" || root.name == "branch" ? @image-url("../../assets/icons/branch.svg") :
+        root.name == "home" ? @image-url("../../assets/icons/home.svg") :
+        root.name == "folder" ? @image-url("../../assets/icons/folder.svg") :
+        root.name == "detail" ? @image-url("../../assets/icons/detail.svg") :
+        root.name == "merge" ? @image-url("../../assets/icons/merge.svg") :
+        root.name == "zap" ? @image-url("../../assets/icons/zap.svg") :
+        root.name == "layers" ? @image-url("../../assets/icons/layers.svg") :
+        root.name == "trash" ? @image-url("../../assets/icons/trash.svg") :
+        root.name == "history" ? @image-url("../../assets/icons/history.svg") :
+        root.name == "gear" ? @image-url("../../assets/icons/gear.svg") :
+        root.name == "shield" ? @image-url("../../assets/icons/shield.svg") :
+        root.name == "refresh" ? @image-url("../../assets/icons/refresh.svg") :
+        root.name == "plus" ? @image-url("../../assets/icons/plus.svg") :
+        root.name == "search" ? @image-url("../../assets/icons/search.svg") :
+        root.name == "arrow" ? @image-url("../../assets/icons/arrow.svg") :
+        root.name == "back" ? @image-url("../../assets/icons/back.svg") :
+        root.name == "check" ? @image-url("../../assets/icons/check.svg") :
+        root.name == "warn" ? @image-url("../../assets/icons/warn.svg") :
+        root.name == "clear" ? @image-url("../../assets/icons/clear.svg") :
+        root.name == "chevron-up" ? @image-url("../../assets/icons/chevron-up.svg") :
+        root.name == "chevron-down" ? @image-url("../../assets/icons/chevron-down.svg") :
+        root.name == "sun" ? @image-url("../../assets/icons/sun.svg") :
+        root.name == "moon" ? @image-url("../../assets/icons/moon.svg") :
+        root.name == "star-fill" ? @image-url("../../assets/icons/star-fill.svg") :
+        root.name == "archive" ? @image-url("../../assets/icons/archive.svg") :
+        @image-url("../../assets/icons/star.svg");
+}
+
+// 自居中状态圆点：固定宽度，但高度随所在横向行撑开并垂直居中，
+// 避免在表头/页头等高行中与文字错位。
+export component StatusDot inherits VerticalLayout {
+    in property <color> dot-color: Theme.ok;
+    in property <length> size: 7px;
+    in property <bool> pulse: false;
+    private property <bool> phase: false;
+    width: root.size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    alignment: center;
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        horizontal-stretch: 0;
+        vertical-stretch: 0;
+        border-radius: root.size / 2;
+        background: root.dot-color;
+        opacity: root.pulse ? (root.phase ? 0.3 : 1.0) : 1.0;
+        animate opacity { duration: 420ms; }
+    }
+    Timer {
+        interval: 620ms;
+        running: root.pulse;
+        triggered => { root.phase = !root.phase; }
+    }
+}
+
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "mut"; // ok | info | warn | err | pur | mut
+    in property <bool> dot: false;
+    height: Theme.badge-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-small;
+    border-width: Theme.stroke-width;
+    background:
+        tone == "ok" ? Theme.ok-bg :
+        tone == "info" ? Theme.info-bg :
+        tone == "warn" ? Theme.warn-bg :
+        tone == "err" ? Theme.err-bg :
+        tone == "pur" ? Theme.pur-bg :
+        Theme.bg-subtle;
+    border-color:
+        tone == "ok" ? Theme.ok-border :
+        tone == "info" ? Theme.info-border :
+        tone == "warn" ? Theme.warn-border :
+        tone == "err" ? Theme.err-border :
+        tone == "pur" ? Theme.pur-border :
+        Theme.stroke;
+    HorizontalLayout {
+        padding-left: root.dot ? 6px : Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: 5px;
+        alignment: center;
+        if root.dot : VerticalLayout {
+            alignment: center;
+            StatusDot {
+                size: 6px;
+                dot-color:
+                    root.tone == "ok" ? Theme.ok :
+                    root.tone == "info" ? Theme.info :
+                    root.tone == "warn" ? Theme.warn :
+                    root.tone == "err" ? Theme.err :
+                    root.tone == "pur" ? Theme.pur : Theme.t3;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.caption-size;
+            font-weight: Theme.medium;
+            font-family: Theme.family-for(self.text);
+            overflow: elide;
+            vertical-alignment: center;
+            color:
+                root.tone == "ok" ? Theme.ok-fg :
+                root.tone == "info" ? Theme.info-fg :
+                root.tone == "warn" ? Theme.warn-fg :
+                root.tone == "err" ? Theme.err-fg :
+                root.tone == "pur" ? Theme.pur-fg :
+                Theme.t2;
+        }
+    }
+}
+
+// 所有分支名统一使用：颜色语义 + 小分支图标 + 等宽字体。
+export component BranchPill inherits Rectangle {
+    in property <string> branch;
+    in property <string> tone: "default"; // default | ok | info | pur | muted
+    in property <bool> large: false;
+    in property <bool> show-icon: true;
+    height: root.large ? 26px : 22px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    min-width: 0px;
+    clip: true;
+    border-radius: root.large ? 6px : 5px;
+    border-width: Theme.stroke-width;
+    background:
+        root.tone == "ok" ? Theme.ok-bg :
+        root.tone == "info" ? Theme.info-bg :
+        root.tone == "pur" ? Theme.pur-bg :
+        root.tone == "muted" ? Theme.bg-subtle : Theme.bg-subtle;
+    border-color:
+        root.tone == "ok" ? Theme.ok-border :
+        root.tone == "info" ? Theme.info-border :
+        root.tone == "pur" ? Theme.pur-border :
+        Theme.stroke;
+    HorizontalLayout {
+        padding-left: root.show-icon ? 7px : 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+        if root.show-icon : VerticalLayout {
+            alignment: center;
+            Icon {
+                name: "branch";
+                size: root.large ? 13px : 12px;
+                tint:
+                    root.tone == "ok" ? Theme.ok :
+                    root.tone == "info" ? Theme.info :
+                    root.tone == "pur" ? Theme.pur : Theme.t2;
+            }
+        }
+        Text {
+            text: root.branch == "" ? "—" : root.branch;
+            font-family: Theme.mono-for(self.text);
+            font-size: root.large ? Theme.secondary-size : Theme.caption-size;
+            font-weight: Theme.medium;
+            color:
+                root.tone == "ok" ? Theme.ok-fg :
+                root.tone == "info" ? Theme.info-fg :
+                root.tone == "pur" ? Theme.pur-fg :
+                root.tone == "muted" ? Theme.t3 : Theme.t1;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+    }
+}
+
+export component CodeTag inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "info"; // info | pur | ok | warn | err | mut
+    height: 20px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-small;
+    border-width: Theme.stroke-width;
+    background:
+        root.tone == "info" ? Theme.info-bg :
+        root.tone == "pur" ? Theme.pur-bg :
+        root.tone == "ok" ? Theme.ok-bg :
+        root.tone == "warn" ? Theme.warn-bg :
+        root.tone == "err" ? Theme.err-bg :
+        Theme.bg-subtle;
+    border-color:
+        root.tone == "info" ? Theme.info-border :
+        root.tone == "pur" ? Theme.pur-border :
+        root.tone == "ok" ? Theme.ok-border :
+        root.tone == "warn" ? Theme.warn-border :
+        root.tone == "err" ? Theme.err-border :
+        Theme.stroke;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-family: Theme.mono-for(self.text);
+            font-size: Theme.caption-size;
+            color:
+                root.tone == "info" ? Theme.info-fg :
+                root.tone == "pur" ? Theme.pur-fg :
+                root.tone == "ok" ? Theme.ok-fg :
+                root.tone == "warn" ? Theme.warn-fg :
+                root.tone == "err" ? Theme.err-fg :
+                Theme.t2;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Divider inherits Rectangle {
+    height: Theme.stroke-width;
+    background: Theme.stroke-sub;
+}
+
+export component VDivider inherits Rectangle {
+    width: Theme.stroke-width;
+    background: Theme.stroke-sub;
+    vertical-stretch: 1;
+}

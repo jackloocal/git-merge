@@ -1,6 +1,6 @@
 # GitFlow Manager — 06 UI/UX 设计规范
 
-> 交付关系：本文定义设计系统与页面结构；**高保真原型**见 `design/ui/`（19 张基线 HTML、12 张状态 HTML 与 `index.html` 画廊；画布 1440×900，深色为主并含浅色代表稿）。实现时须逐项评审令牌与 `ui/globals/theme.slint`，不能从交互原型推导未经验证的业务授权。
+> **历史规划稿**：本文和 `design/ui/01`–`19` 是实现前的设计合同，部分“禁用/仅手动应用”与目前代码不一致，不是当前产品能力说明。真实界面、可执行操作及测试边界以 `ui/app.slint`、`src/`、`tests/` 和根目录 `README.md` 为准。当前视觉方向稿见 [20-现代简洁总览](../design/ui/20-现代简洁总览.html)。本文仍可参考布局与可用性原则；功能分歧按当前代码处理。
 >
 > **验证边界**：页面仅为离线示例数据模拟，不执行 Git、网络、磁盘或数据库操作。HTML 是设计意图，不是 Slint 渲染结果；真实 Git、Windows DPI、字体替换、原生焦点与辅助技术必须在实现后验收（《10》§6）。
 
@@ -34,9 +34,9 @@
 
 ### 2.2 字体与字号
 
-- 字族：`Segoe UI Variable Text → Segoe UI → Microsoft YaHei UI` 回退链（Win10 无 Variable 字体自动回退）；等宽 `Cascadia Mono → Consolas`（日志/SHA）。
-- 字号阶梯：12(辅助) / 13(正文) / 14(强调正文) / 16(小标题) / 20(页面标题)；正文字行高至少 1.5，长说明、徽标与可折行按钮需留出视觉呼吸。
-- 数字列（计数/SHA）使用等宽字体，右对齐。
+- 应用不打包或单独安装字体文件。西文与数字优先使用 Windows 已安装的 Segoe UI Variable Text（缺失回退 Segoe UI），中文优先 Microsoft YaHei UI（缺失回退 Microsoft YaHei），等宽文本优先 Consolas（回退 Cascadia Mono、Courier New）；字体族通过 DirectWrite 系统字体集合检测。Slint 1.19 的 femtovg 与 software 渲染器共用 Swash 栅格化，抗锯齿不等同于系统 ClearType。两种模式都需在 Windows 实窗检查中英文混排。
+- 当前实现字号：13px 辅助与标签 / 14px 正文、表格、导航与多数卡片标题 / 15–16px 提示标题 / 22px 页面标题；强调文字通常使用 500 字重，主按钮使用 600，正文使用常规字重。具体尺寸以 `ui/app.slint` 为准。
+- 文件路径、Git 引用和 OID 使用能辨认标点及字符边界的等宽字体；当前实现若未单独指定，则随正文系统字体显示。
 
 ### 2.3 几何与间距
 

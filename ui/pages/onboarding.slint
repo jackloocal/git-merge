@@ -1,0 +1,239 @@
+// 01 首次使用引导：居中 3 步卡片向导，完成态绿勾点亮。
+import { Page } from "../models.slint";
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, StatusDot, VDivider } from "../components/primitives.slint";
+import { GButton } from "../components/buttons.slint";
+import { Card, Callout, CollapsibleHint, PageTitle, SectionTitle } from "../components/containers.slint";
+
+component WizardStep inherits Rectangle {
+    in property <int> index;
+    in property <string> title;
+    in property <string> desc;
+    in property <string> action-label;
+    in property <bool> done: false;
+    in property <bool> current: false;
+    callback action();
+
+    horizontal-stretch: 1;
+    min-width: 0px;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-card;
+    border-width: Theme.stroke-width;
+    border-color: root.done ? Theme.ok-border : (root.current ? Theme.acc-border : Theme.stroke);
+    background: root.done ? Theme.ok-bg : (root.current ? Theme.bg-accent-soft : Theme.bg-subtle);
+
+    VerticalLayout {
+        padding: Theme.space-4;
+        spacing: Theme.space-3;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                border-width: Theme.stroke-width;
+                background: root.done ? Theme.ok : (root.current ? Theme.acc-solid : Theme.bg-card);
+                border-color: root.done ? Theme.ok : (root.current ? Theme.acc-solid : Theme.stroke-control);
+                if root.done : Icon {
+                    x: 8px;
+                    y: 8px;
+                    name: "check";
+                    size: 12px;
+                    tint: Theme.on-accent;
+                }
+                if !root.done : Text {
+                    text: "\{root.index}";
+                    color: root.current ? Theme.on-accent : Theme.t3;
+                    font-family: Theme.latin-family;
+                    font-size: Theme.caption-size;
+                    font-weight: Theme.semibold;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.done ? "已完成" : (root.current ? "下一步" : "待处理");
+                color: root.done ? Theme.ok-fg : (root.current ? Theme.acc : Theme.t3);
+                font-size: Theme.caption-size;
+                font-weight: Theme.medium;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.done : VerticalLayout {
+                alignment: center;
+                StatusDot { dot-color: Theme.ok; size: 6px; }
+            }
+        }
+        Text {
+            text: root.title;
+            color: Theme.t1;
+            font-family: Theme.family-for(self.text);
+            font-size: Theme.body-size;
+            font-weight: Theme.semibold;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.desc;
+            color: Theme.t2;
+            font-family: Theme.family-for(self.text);
+            font-size: Theme.secondary-size;
+            wrap: word-wrap;
+            min-width: 0px;
+            vertical-stretch: 1;
+        }
+        GButton {
+            text: root.action-label;
+            kind: root.current ? "pri" : "default";
+            icon: root.done ? "check" : "arrow";
+            clicked => { root.action(); }
+        }
+    }
+}
+
+export component OnboardingPage inherits VerticalLayout {
+    callback navigate(Page);
+    vertical-stretch: 0;
+    spacing: Theme.space-4;
+
+    HorizontalLayout {
+        alignment: center;
+        Card {
+            width: min(920px, AppData.window-width - Theme.sidebar-width - (AppData.compact ? Theme.space-8 : Theme.space-10 + Theme.space-2));
+            VerticalLayout {
+                padding: Theme.space-6;
+                spacing: Theme.space-5;
+
+                VerticalLayout {
+                    spacing: Theme.space-2;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: Theme.radius-card;
+                            background: Theme.acc-solid;
+                            Icon {
+                                x: 8px;
+                                y: 8px;
+                                name: "branch";
+                                size: 18px;
+                                tint: Theme.on-accent;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            alignment: center;
+                            Text {
+                                text: "首次使用引导";
+                                color: Theme.t1;
+                                font-size: Theme.page-title-size;
+                                font-weight: Theme.semibold;
+                            }
+                            Text {
+                                text: "检测 Git 环境 → 添加仓库 → 安全合并；执行前始终核对目标与工作区状态。";
+                                color: Theme.t2;
+                                font-size: Theme.secondary-size;
+                                wrap: word-wrap;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Badge {
+                                text: AppData.git-ok ? "Git 引擎可用" : "等待 Git 检测";
+                                tone: AppData.git-ok ? "ok" : "warn";
+                                dot: true;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+                if !AppData.narrow : HorizontalLayout {
+                    spacing: Theme.space-3;
+                    WizardStep {
+                        horizontal-stretch: 1;
+                        index: 1;
+                        title: "检测 Git 环境";
+                        desc: AppData.git-ok ? "已通过能力检测：" + AppData.git-version : "尚未就绪：" + AppData.git-version;
+                        action-label: "前往设置检测";
+                        done: AppData.git-ok;
+                        current: !AppData.git-ok;
+                        action => { root.navigate(Page.Settings); }
+                    }
+                    WizardStep {
+                        horizontal-stretch: 1;
+                        index: 2;
+                        title: "添加 Git 项目";
+                        desc: AppData.projects.length > 0
+                            ? "已登记 \{AppData.projects.length} 个项目，数据保存在本地 SQLite。"
+                            : "单库添加或扫描根目录；只读取仓库身份，不修改工作区。";
+                        action-label: "前往项目管理";
+                        done: AppData.projects.length > 0;
+                        current: AppData.git-ok && AppData.projects.length == 0;
+                        action => { root.navigate(Page.Projects); }
+                    }
+                    WizardStep {
+                        horizontal-stretch: 1;
+                        index: 3;
+                        title: "合并与结果检查";
+                        desc: "Fetch → 隔离计算 → 结果锚点 → 按选择本地落地或远端推送。";
+                        action-label: "查看单项目合并";
+                        done: AppData.op-count > 0;
+                        current: AppData.git-ok && AppData.projects.length > 0 && AppData.op-count == 0;
+                        action => { root.navigate(Page.SingleMerge); }
+                    }
+                }
+
+                if AppData.narrow : VerticalLayout {
+                    spacing: Theme.space-3;
+                    WizardStep {
+                        index: 1;
+                        title: "检测 Git 环境";
+                        desc: AppData.git-ok ? "已通过能力检测：" + AppData.git-version : "尚未就绪：" + AppData.git-version;
+                        action-label: "前往设置检测";
+                        done: AppData.git-ok;
+                        current: !AppData.git-ok;
+                        action => { root.navigate(Page.Settings); }
+                    }
+                    WizardStep {
+                        index: 2;
+                        title: "添加 Git 项目";
+                        desc: AppData.projects.length > 0
+                            ? "已登记 \{AppData.projects.length} 个项目，数据保存在本地 SQLite。"
+                            : "单库添加或扫描根目录；只读取仓库身份，不修改工作区。";
+                        action-label: "前往项目管理";
+                        done: AppData.projects.length > 0;
+                        current: AppData.git-ok && AppData.projects.length == 0;
+                        action => { root.navigate(Page.Projects); }
+                    }
+                    WizardStep {
+                        index: 3;
+                        title: "合并与结果检查";
+                        desc: "Fetch → 隔离计算 → 结果锚点 → 按选择本地落地或远端推送。";
+                        action-label: "查看单项目合并";
+                        done: AppData.op-count > 0;
+                        current: AppData.git-ok && AppData.projects.length > 0 && AppData.op-count == 0;
+                        action => { root.navigate(Page.SingleMerge); }
+                    }
+                }
+
+                CollapsibleHint {
+                    summary: "安全机制与操作流程（展开查看）";
+                    tone: "info";
+                    icon: "shield";
+                    details: "• Git 2.25+ 支持只读仓库与分支查看；合并需 Git 2.38+ 并通过应用内临时夹具能力检测。\n• 项目记录使用卷序列号 + File ID 强身份锚定，保存到本地 SQLite，绝不修改工作区。\n• 合并一律先 Fetch 并计算隔离结果、锚定私有引用，再按你的选择更新本地分支或推送远端；批量合并保留为本地待应用。";
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space-3;
+                    Rectangle { horizontal-stretch: 1; }
+                    GButton { text: "查看重启恢复机制"; kind: "ghost"; icon: "shield"; clicked => { root.navigate(Page.Recovery); } }
+                    GButton { text: "进入总览"; kind: "pri"; icon: "arrow"; clicked => { root.navigate(Page.Overview); } }
+                }
+            }
+        }
+    }
+}

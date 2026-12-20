@@ -1,0 +1,245 @@
+// 05 分支管理：当前检出高亮、本地/远端区分与紧凑只读列表。
+import { Page } from "../models.slint";
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, BranchPill, CodeTag, StatusDot, Divider } from "../components/primitives.slint";
+import { GButton, SegmentedControl } from "../components/buttons.slint";
+import { SearchBar } from "../components/inputs.slint";
+import { DataTableHeader, DataTableRow, CellText, HintArea } from "../components/table.slint";
+import { Card, Callout, CollapsibleHint, EmptyState, PageHeader, SectionTitle } from "../components/containers.slint";
+
+export component BranchesPage inherits VerticalLayout {
+    callback navigate(Page);
+    callback filter-changed();
+    vertical-stretch: 0;
+    spacing: Theme.space-4;
+
+    PageHeader {
+        title: "分支管理";
+        subtitle: AppData.selected-project-name + " · 共 \{AppData.branches.length} 个分支（本地 + 远端跟踪缓存）";
+        GButton { text: "批量删除分支"; icon: "trash"; clicked => { root.navigate(Page.BatchDelete); } }
+    }
+
+    // 当前检出分支条
+    Card {
+        vertical-stretch: 0;
+        HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-3;
+            padding-bottom: Theme.space-3;
+            spacing: Theme.space-3;
+            StatusDot {
+                dot-color: AppData.selected-project-branch == "" ? Theme.t3 : Theme.ok;
+                size: 7px;
+            }
+            Text { text: "当前检出"; color: Theme.t2; font-size: Theme.secondary-size; vertical-alignment: center; }
+            BranchPill {
+                branch: AppData.selected-project-branch == "" ? "—" : AppData.selected-project-branch;
+                tone: AppData.selected-project-branch == "" ? "muted" : "ok";
+                large: true;
+                horizontal-stretch: AppData.narrow ? 1 : 0;
+            }
+            if !AppData.narrow : CellText {
+                text: AppData.selected-project-name + (AppData.selected-project-path == "" ? "" : " · " + AppData.selected-project-path);
+                color: Theme.t3;
+                font-size: Theme.secondary-size;
+                horizontal-stretch: 1;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Badge { text: "只读列表"; tone: "info"; dot: true; }
+        }
+    }
+
+    // 搜索与筛选
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        SearchBar {
+            width: AppData.narrow ? 176px : (AppData.compact ? 220px : 272px);
+            text <=> AppData.branch-search;
+            search-placeholder: "搜索分支名或 OID…";
+            edited(t) => { root.filter-changed(); }
+        }
+        SegmentedControl {
+            model: ["全部", "本地", "远端"];
+            current: AppData.branch-filter;
+            changed(i) => {
+                AppData.branch-filter = i;
+                root.filter-changed();
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if !AppData.narrow : Text {
+            text: "显示 \{AppData.filtered-branches.length} / \{AppData.branches.length} 个分支";
+            color: Theme.t3;
+            font-size: Theme.secondary-size;
+            vertical-alignment: center;
+        }
+    }
+
+    Callout {
+        tone: "warn";
+        text: "在「批量删除」中选择一个或多个项目进行预检。已检出、未合并和受保护分支不可删除；远端删除需逐字确认完整分支名。";
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-4;
+
+        Card {
+            horizontal-stretch: 1;
+            max-width: 8192px;
+            min-width: 0px;
+            clip: true;
+            VerticalLayout {
+                alignment: start;
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-4;
+                    padding-top: Theme.space-3;
+                    padding-bottom: Theme.space-3;
+                    spacing: Theme.space-2;
+                    SectionTitle { text: "分支列表"; horizontal-stretch: 1; }
+                    Badge { text: "仅只读列表"; tone: "mut"; }
+                }
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+                if AppData.filtered-branches.length > 0 : VerticalLayout {
+                    Rectangle {
+                        height: Theme.table-header-height;
+                        background: Theme.bg-table-header;
+                        HorizontalLayout {
+                            padding-left: Theme.space-4;
+                            padding-right: Theme.space-3;
+                            spacing: Theme.space-2;
+                            DataTableHeader { text: "分支名称"; horizontal-stretch: 2; preferred-width: 0px; min-width: 0px; }
+                            DataTableHeader { text: "提交 OID"; width: AppData.compact ? 88px : 112px; }
+                            DataTableHeader { text: "状态"; width: 104px; }
+                            DataTableHeader { text: "操作"; width: 78px; }
+                        }
+                    }
+                    for b in AppData.filtered-branches : DataTableRow {
+                        row-height: Theme.compact-row-height + 4px;
+                        show-separator: true;
+                        interactive: true;
+                        clicked => { }
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            preferred-width: 0px;
+                            min-width: 0px;
+                            alignment: center;
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                alignment: start;
+                                spacing: Theme.space-2;
+                                BranchPill {
+                                    branch: b.name;
+                                    tone: b.checked ? "ok" : (b.kind == "remote" ? "info" : "default");
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            width: AppData.compact ? 88px : 112px;
+                            alignment: center;
+                            CodeTag { text: b.oid; tone: "mut"; }
+                        }
+                        VerticalLayout {
+                            width: 104px;
+                            alignment: center;
+                            Badge {
+                                text: b.checked ? "当前检出" : (b.gone ? "上游已删" : (b.kind == "remote" ? "远端跟踪" : "本地分支"));
+                                tone: b.checked ? "ok" : (b.gone ? "warn" : (b.kind == "remote" ? "info" : "mut"));
+                                dot: b.checked;
+                            }
+                        }
+                        VerticalLayout {
+                            width: 78px;
+                            alignment: center;
+                            GButton {
+                                text: "删除(禁)";
+                                kind: "ghost";
+                                enabled: false;
+                                tip: "已检出、未合并和受保护分支不可删除；请在批量删除页预检后执行。";
+                            }
+                        }
+                    }
+                }
+
+                if AppData.filtered-branches.length == 0 : EmptyState {
+                    icon: "branch";
+                    title: AppData.branches.length == 0 ? "暂无分支数据" : "没有符合条件的分支";
+                    description: AppData.branches.length == 0
+                        ? "请在「项目管理」中打开任意项目的详情或分支管理，载入本地与远端分支列表。"
+                        : "请调整搜索关键词或切换筛选条件。";
+                    if AppData.branches.length == 0 : GButton {
+                        text: "前往项目管理";
+                        icon: "folder";
+                        clicked => { root.navigate(Page.Projects); }
+                    }
+                    if AppData.branches.length != 0 : GButton {
+                        text: "清空筛选";
+                        kind: "ghost";
+                        clicked => {
+                            AppData.branch-search = "";
+                            AppData.branch-filter = 0;
+                            root.filter-changed();
+                        }
+                    }
+                }
+            }
+        }
+
+        if !AppData.narrow : Card {
+            width: AppData.compact ? 224px : 268px;
+            vertical-stretch: 0;
+            VerticalLayout {
+                alignment: start;
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Icon { name: "shield"; size: Theme.icon-size; tint: Theme.info-fg; }
+                    SectionTitle { text: "删除保护说明"; horizontal-stretch: 1; }
+                }
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    VerticalLayout { padding-top: 5px; StatusDot { dot-color: Theme.info; size: 6px; } }
+                    Text {
+                        text: "本地只删除未检出、已合并且工作区干净的分支；执行时以冻结 OID 原子比较删除。";
+                        color: Theme.t2;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.secondary-size;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    VerticalLayout { padding-top: 5px; StatusDot { dot-color: Theme.warn; size: 6px; } }
+                    Text {
+                        text: "远端删除会复核实际端点、完整引用和旧 OID，再要求服务端按精确 lease 删除。";
+                        color: Theme.t2;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.secondary-size;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                }
+                GButton {
+                    text: "前往批量删除";
+                    icon: "trash";
+                    clicked => { root.navigate(Page.BatchDelete); }
+                }
+            }
+        }
+    }
+
+    if AppData.narrow : CollapsibleHint {
+        summary: "删除保护说明（展开查看）";
+        icon: "shield";
+        details: "本地只删除未检出、已合并且工作区干净的分支；执行时以冻结 OID 原子比较删除。\n远端删除会复核实际端点、完整引用和旧 OID，再要求服务端按精确 lease 删除。";
+    }
+}

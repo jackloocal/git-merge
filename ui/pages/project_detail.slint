@@ -1,0 +1,343 @@
+// 04 项目详情：仓库元数据、HEAD 提交卡与快捷动作栏。
+import { Page } from "../models.slint";
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, BranchPill, CodeTag } from "../components/primitives.slint";
+import { GButton } from "../components/buttons.slint";
+import { CellText, KVRow } from "../components/table.slint";
+import { Card, CollapsibleHint, SectionTitle, ActionTile, Callout, PageTitle } from "../components/containers.slint";
+
+component InfoCardBase inherits Rectangle {
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke;
+    border-radius: Theme.radius-card;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.shadow-color;
+    horizontal-stretch: 1;
+    min-width: 0px;
+}
+
+component RepoInfoCard inherits InfoCardBase {
+    VerticalLayout {
+        alignment: start;
+        padding: Theme.space-4;
+        spacing: Theme.space-3;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            VerticalLayout {
+                alignment: center;
+                Icon { name: "folder"; size: Theme.icon-size; tint: Theme.t2; }
+            }
+            SectionTitle { text: "仓库信息"; horizontal-stretch: 1; }
+        }
+        Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+        VerticalLayout {
+            spacing: Theme.space-2;
+            HorizontalLayout {
+                spacing: Theme.space-4;
+                Text { text: "仓库路径"; color: Theme.t3; font-size: Theme.secondary-size; width: 116px; vertical-alignment: top; }
+                CellText {
+                    text: AppData.selected-project-path == "" ? "—" : AppData.selected-project-path;
+                    mono: true;
+                    horizontal-stretch: 1;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-4;
+                Text { text: "当前分支"; color: Theme.t3; font-size: Theme.secondary-size; width: 116px; vertical-alignment: center; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        alignment: start;
+                        BranchPill {
+                            branch: AppData.selected-project-branch == "" ? "—" : AppData.selected-project-branch;
+                            tone: AppData.selected-project-branch == "" ? "muted" : "info";
+                        }
+                    }
+                }
+            }
+            KVRow { label: "默认 Remote"; value: AppData.selected-project-remote; mono: true; }
+            KVRow { label: "本地 / 远端分支"; value: "本地 " + AppData.selected-project-local-cnt + " · 远端跟踪 " + AppData.selected-project-remote-cnt; mono: true; }
+            KVRow {
+                label: "工作区状态";
+                value: AppData.selected-project-dirty == "-" ? "未检测"
+                    : AppData.selected-project-dirty == "0"
+                        ? (AppData.compact && !AppData.narrow ? "严格干净（无未跟踪/\n未提交变更）" : "严格干净（无未跟踪/未提交变更）")
+                        : "存在 \{AppData.selected-project-dirty} 个未提交变更";
+                value-color: AppData.selected-project-dirty == "-" ? Theme.t2 : (AppData.selected-project-dirty == "0" ? Theme.ok-fg : Theme.warn-fg);
+            }
+        }
+    }
+}
+
+component HeadCommitCard inherits InfoCardBase {
+    VerticalLayout {
+        alignment: start;
+        padding: Theme.space-4;
+        spacing: Theme.space-3;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            VerticalLayout {
+                alignment: center;
+                Icon { name: "detail"; size: Theme.icon-size; tint: Theme.t2; }
+            }
+            SectionTitle { text: "HEAD 提交"; horizontal-stretch: 1; }
+        }
+        Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+        if AppData.selected-project-oid == "" : VerticalLayout {
+            padding-top: Theme.space-2;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-2;
+            Text { text: "尚未载入 HEAD 提交"; color: Theme.t1; font-size: Theme.body-size; font-weight: Theme.medium; }
+            Text { text: "点击「刷新状态」获取最新只读缓存。"; color: Theme.t3; font-size: Theme.secondary-size; wrap: word-wrap; }
+        }
+        if AppData.selected-project-oid != "" : VerticalLayout {
+            spacing: Theme.space-3;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Text { text: "提交 OID"; color: Theme.t3; font-size: Theme.secondary-size; vertical-alignment: center; }
+                CodeTag { text: AppData.selected-project-oid; tone: "info"; }
+                Rectangle { horizontal-stretch: 1; }
+                CodeTag { text: "HEAD"; tone: "mut"; }
+            }
+            Rectangle {
+                background: Theme.bg-subtle;
+                border-radius: Theme.radius-control;
+                border-width: Theme.stroke-width;
+                border-color: Theme.stroke-sub;
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+                    Text {
+                        text: AppData.selected-project-commit == "" ? "暂无提交说明" : AppData.selected-project-commit;
+                        color: Theme.t1;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.body-size;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component QuickActionTiles inherits HorizontalLayout {
+    callback open-project-branches(int);
+    callback refresh-project(int);
+    callback navigate(Page);
+    spacing: Theme.space-3;
+    vertical-stretch: 0;
+    ActionTile {
+        horizontal-stretch: 1;
+        title: "分支管理";
+        desc: "查看分支与上游状态";
+        icon: "branch";
+        clicked => {
+            if AppData.selected-project >= 0 {
+                root.open-project-branches(AppData.selected-project);
+            }
+        }
+    }
+    ActionTile {
+        horizontal-stretch: 1;
+        title: "刷新状态";
+        desc: "只读刷新工作区与缓存";
+        icon: "refresh";
+        clicked => {
+            if AppData.selected-project >= 0 && !AppData.busy {
+                root.refresh-project(AppData.selected-project);
+            }
+        }
+    }
+    ActionTile {
+        horizontal-stretch: 1;
+        title: "审阅合并";
+        desc: "先 Fetch 计算并锚定结果";
+        icon: "merge";
+        primary: AppData.selected-project >= 0;
+        clicked => {
+            if AppData.selected-project >= 0 {
+                root.navigate(Page.SingleMerge);
+            }
+        }
+    }
+}
+
+export component ProjectDetailPage inherits VerticalLayout {
+    callback navigate(Page);
+    callback refresh-project(int);
+    callback open-project-branches(int);
+
+    vertical-stretch: 0;
+    horizontal-stretch: 1;
+    spacing: Theme.space-4;
+
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        alignment: start;
+        GButton { text: "返回项目列表"; kind: "ghost"; icon: "back"; clicked => { root.navigate(Page.Projects); } }
+        Text { text: "项目管理 / 项目详情"; color: Theme.t3; font-size: Theme.secondary-size; vertical-alignment: center; }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-3;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: Theme.space-2;
+
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                PageTitle {
+                    text: AppData.selected-project-name == "" ? "未选择项目" : AppData.selected-project-name;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+                if !AppData.narrow && AppData.selected-project-branch != "" : VerticalLayout {
+                    alignment: center;
+                    BranchPill {
+                        branch: AppData.selected-project-branch;
+                        tone: "info";
+                        large: true;
+                    }
+                }
+                if !AppData.narrow && AppData.selected-project-status != "" : VerticalLayout {
+                    alignment: center;
+                    Badge {
+                        text: AppData.selected-project-status == "Valid" ? "有效" : AppData.selected-project-status;
+                        tone: AppData.selected-project-status == "Valid" ? "ok" : "warn";
+                        dot: true;
+                    }
+                }
+                if !AppData.narrow && AppData.selected-project-dirty != "-" && AppData.selected-project-dirty != "0" : VerticalLayout {
+                    alignment: center;
+                    Badge { text: "工作区不干净 (\{AppData.selected-project-dirty})"; tone: "warn"; dot: true; }
+                }
+            }
+
+            if AppData.selected-project-path != "" : HorizontalLayout {
+                spacing: Theme.space-2;
+                Icon { name: "folder"; size: Theme.small-icon-size; tint: Theme.t3; }
+                CellText { text: AppData.selected-project-path; mono: true; color: Theme.t2; font-size: Theme.secondary-size; horizontal-stretch: 1; }
+            }
+            if AppData.narrow : HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+                if AppData.selected-project-branch != "" : BranchPill {
+                    branch: AppData.selected-project-branch;
+                    tone: "info";
+                }
+                if AppData.selected-project-status != "" : Badge {
+                    text: AppData.selected-project-status == "Valid" ? "有效" : AppData.selected-project-status;
+                    tone: AppData.selected-project-status == "Valid" ? "ok" : "warn";
+                    dot: true;
+                }
+                if AppData.selected-project-dirty != "-" && AppData.selected-project-dirty != "0" : Badge {
+                    text: "未提交 \{AppData.selected-project-dirty}";
+                    tone: "warn";
+                    dot: true;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            alignment: center;
+            GButton {
+                text: "刷新状态";
+                icon: "refresh";
+                icon-only: AppData.narrow;
+                tip: "刷新状态";
+                enabled: AppData.selected-project >= 0 && !AppData.busy;
+                clicked => { root.refresh-project(AppData.selected-project); }
+            }
+            GButton {
+                text: "分支管理";
+                icon: "branch";
+                icon-only: AppData.narrow;
+                tip: "分支管理";
+                enabled: AppData.selected-project >= 0;
+                clicked => { root.open-project-branches(AppData.selected-project); }
+            }
+            GButton {
+                text: "审阅合并";
+                kind: "pri";
+                icon: "merge";
+                enabled: AppData.selected-project >= 0;
+                clicked => { root.navigate(Page.SingleMerge); }
+            }
+        }
+    }
+
+    if AppData.selected-project-status != "" && AppData.selected-project-status != "Valid" : Callout {
+        tone: "warn";
+        title: "当前项目状态异常";
+        text: "项目状态为「\{AppData.selected-project-status}」。请先刷新状态或重新扫描根目录；写入前仍会重新校验路径、身份与门禁。";
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-3;
+        if !AppData.narrow : HorizontalLayout {
+            spacing: Theme.space-4;
+            RepoInfoCard { horizontal-stretch: 1; preferred-width: 0px; max-width: 8192px; }
+            HeadCommitCard { horizontal-stretch: 1; preferred-width: 0px; max-width: 8192px; }
+        }
+        if AppData.narrow : VerticalLayout {
+            spacing: Theme.space-3;
+            RepoInfoCard { horizontal-stretch: 1; max-width: 8192px; }
+            HeadCommitCard { horizontal-stretch: 1; max-width: 8192px; }
+        }
+    }
+
+    Card {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Icon { name: "zap"; size: Theme.icon-size; tint: Theme.t2; }
+                SectionTitle { text: "快捷动作"; horizontal-stretch: 1; }
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            if !AppData.narrow : QuickActionTiles {
+                open-project-branches(id) => { root.open-project-branches(id); }
+                refresh-project(id) => { root.refresh-project(id); }
+                navigate(p) => { root.navigate(p); }
+            }
+            if AppData.narrow : VerticalLayout {
+                spacing: Theme.space-2;
+                ActionTile {
+                    title: "分支管理";
+                    desc: "查看本地与远端跟踪分支，确认当前检出与上游状态";
+                    icon: "branch";
+                    clicked => { if AppData.selected-project >= 0 { root.open-project-branches(AppData.selected-project); } }
+                }
+                ActionTile {
+                    title: "刷新状态";
+                    desc: "只读刷新工作区、分支计数与最近提交缓存";
+                    icon: "refresh";
+                    clicked => { if AppData.selected-project >= 0 && !AppData.busy { root.refresh-project(AppData.selected-project); } }
+                }
+                ActionTile {
+                    title: "审阅合并";
+                    desc: "选择源分支与目标分支，先 Fetch 计算并锚定结果";
+                    icon: "merge";
+                    primary: AppData.selected-project >= 0;
+                    clicked => { if AppData.selected-project >= 0 { root.navigate(Page.SingleMerge); } }
+                }
+            }
+            CollapsibleHint {
+                summary: "写操作前的安全核验与本地 / 远端约束";
+                icon: "shield";
+                details: "• 写操作前必须在本次启动周期内完成 FileIdInfo 强身份复核与 repo_reconciliation 对账。本页面信息仅反映最近一次只读刷新。\n• 本地应用：未检出目标按冻结 OID 比较更新；当前工作区目标需 HEAD 匹配、干净后 ff-only 更新。\n• 远端推送：验证实际端点与快进关系，并以冻结旧 OID lease 保护单个目标分支；不改写历史。";
+            }
+        }
+    }
+}

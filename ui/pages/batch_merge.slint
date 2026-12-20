@@ -1,0 +1,468 @@
+// 08 批量合并：步骤进度条 + 共同分支选择 + 成员表 + 严格串行进度。
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, StatusDot, BranchPill, CodeTag, Divider } from "../components/primitives.slint";
+import { GButton } from "../components/buttons.slint";
+import { SearchBar, ComboSelect, DropdownPanel, GCheckBox } from "../components/inputs.slint";
+import { DataTableHeader, DataTableRow, CellText } from "../components/table.slint";
+import { Card, PageHeader, SectionTitle, CollapsibleHint } from "../components/containers.slint";
+import { Stepper } from "../components/feedback.slint";
+
+export component BatchMergePage inherits Rectangle {
+    callback batch-source-chosen(int);
+    callback batch-target-chosen(int);
+    callback batch-source-edited(string);
+    callback batch-target-edited(string);
+    callback batch-mode-changed();
+    callback batch-refresh-options();
+    callback batch-filter-changed();
+    callback start-batch-prepare();
+    callback batch-freeze();
+    callback batch-commit();
+    callback toggle-batch(int);
+
+    batch-dismiss := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clicked => {
+            AppData.batch-source-open = false;
+            AppData.batch-target-open = false;
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-4;
+
+        PageHeader {
+            title: "批量合并";
+            subtitle: "全员准备通过并冻结屏障后，严格串行逐成员提交；任何失败立即停止后续，重启后绝不续发。";
+        }
+
+        // 步骤进度条
+        Card {
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                padding-top: Theme.space-3;
+                padding-bottom: Theme.space-3;
+                spacing: Theme.space-2;
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Text {
+                        text: "批次进度";
+                        color: Theme.t3;
+                        font-size: Theme.caption-size;
+                        font-weight: Theme.medium;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    Badge { text: "已选 \{AppData.batch-project-count} 项"; tone: "info"; dot: AppData.batch-project-count > 0; }
+                    if AppData.batch-state != "" : Badge {
+                        text: AppData.batch-state;
+                        tone: AppData.batch-can-commit ? "warn" : (AppData.batch-state == "Closed" ? "ok" : "mut");
+                    }
+                }
+                Stepper {
+                    steps: ["选择项目", "选择分支", "预检 / 冻结", "确认执行"];
+                    current: AppData.batch-state == "Closed" ? 4
+                        : AppData.batch-can-commit ? 3
+                        : AppData.batch-has-pair ? 2
+                        : AppData.batch-project-count > 0 ? 1 : 0;
+                    failed: AppData.batch-state == "NeedsReview" || AppData.batch-state == "Stopping";
+                }
+            }
+        }
+
+        // 分支选择与三步控制
+        Card {
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+
+                HorizontalLayout {
+                    spacing: Theme.space-3;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: Theme.space-1;
+                        Text { text: AppData.batch-local-source ? "源分支（本地）" : "源分支（origin）"; color: Theme.t2; font-size: Theme.secondary-size; font-weight: Theme.medium; }
+                        batch-source-picker := ComboSelect {
+                            combo-text <=> AppData.batch-source-text;
+                            open: AppData.batch-source-open;
+                            enabled: AppData.batch-project-count > 0 && !AppData.batch-options-loading;
+                            placeholder: "搜索共同源分支…";
+                            query-edited(t) => {
+                                root.batch-source-edited(t);
+                                AppData.batch-source-open = true;
+                                AppData.batch-target-open = false;
+                            }
+                            toggle-open() => {
+                                AppData.batch-source-open = !AppData.batch-source-open;
+                                AppData.batch-target-open = false;
+                            }
+                            accepted() => {
+                                AppData.batch-source-open = true;
+                                AppData.batch-target-open = false;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: Theme.space-1;
+                        Text { text: AppData.batch-remote-baseline ? "目标分支（origin）" : "目标分支（本地）"; color: Theme.t2; font-size: Theme.secondary-size; font-weight: Theme.medium; }
+                        batch-target-picker := ComboSelect {
+                            combo-text <=> AppData.batch-target-text;
+                            open: AppData.batch-target-open;
+                            enabled: AppData.batch-project-count > 0 && !AppData.batch-options-loading;
+                            placeholder: "搜索共同目标分支…";
+                            query-edited(t) => {
+                                root.batch-target-edited(t);
+                                AppData.batch-target-open = true;
+                                AppData.batch-source-open = false;
+                            }
+                            toggle-open() => {
+                                AppData.batch-target-open = !AppData.batch-target-open;
+                                AppData.batch-source-open = false;
+                            }
+                            accepted() => {
+                                AppData.batch-target-open = true;
+                                AppData.batch-source-open = false;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    GButton {
+                        text: "① 准备全员";
+                        kind: (AppData.batch-id == "" && !AppData.batch-can-freeze && !AppData.batch-can-commit) ? "pri" : "default";
+                        icon: "merge";
+                        enabled: !AppData.busy && AppData.git-ok && !AppData.batch-options-loading && AppData.batch-has-pair && AppData.batch-project-count > 0;
+                        clicked => { root.start-batch-prepare(); }
+                    }
+                    GButton {
+                        text: "② 冻结批次";
+                        kind: AppData.batch-can-freeze ? "pri" : "default";
+                        icon: "shield";
+                        enabled: AppData.batch-can-freeze && !AppData.busy;
+                        clicked => { root.batch-freeze(); }
+                    }
+                    GButton {
+                        text: "③ 确认提交";
+                        kind: AppData.batch-can-commit ? "pri" : "default";
+                        icon: "check";
+                        enabled: AppData.batch-can-commit && !AppData.busy;
+                        clicked => { root.batch-commit(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if AppData.batch-options-loading : HorizontalLayout {
+                        spacing: Theme.space-1;
+                        alignment: center;
+                        StatusDot { dot-color: Theme.acc; pulse: true; size: 6px; }
+                        Text { text: "加载分支…"; color: Theme.info-fg; font-size: Theme.caption-size; vertical-alignment: center; }
+                    }
+                }
+
+                if !AppData.narrow : HorizontalLayout {
+                    spacing: Theme.space-4;
+                    VerticalLayout {
+                        alignment: center;
+                        GCheckBox {
+                            label: "使用本地源（允许无 upstream）";
+                            checked <=> AppData.batch-local-source;
+                            toggled(v) => { root.batch-mode-changed(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        GCheckBox {
+                            label: "使用远端目标基线";
+                            checked <=> AppData.batch-remote-baseline;
+                            toggled(v) => { root.batch-mode-changed(); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    GButton {
+                        text: "刷新分支";
+                        icon: "refresh";
+                        kind: "ghost";
+                        enabled: AppData.batch-project-count > 0 && !AppData.busy;
+                        clicked => { root.batch-refresh-options(); }
+                    }
+                }
+                if AppData.narrow : VerticalLayout {
+                    spacing: Theme.space-2;
+                    GCheckBox {
+                        label: "使用本地源（允许无 upstream）";
+                        checked <=> AppData.batch-local-source;
+                        toggled(v) => { root.batch-mode-changed(); }
+                    }
+                    GCheckBox {
+                        label: "使用远端目标基线";
+                        checked <=> AppData.batch-remote-baseline;
+                        toggled(v) => { root.batch-mode-changed(); }
+                    }
+                    GButton {
+                        text: "刷新分支";
+                        icon: "refresh";
+                        kind: "ghost";
+                        enabled: AppData.batch-project-count > 0 && !AppData.busy;
+                        clicked => { root.batch-refresh-options(); }
+                    }
+                }
+
+                Text {
+                    text: AppData.batch-same-branch ? "请选择不同的源分支和目标分支。" : AppData.batch-options-status;
+                    color: AppData.batch-same-branch ? Theme.warn-fg : Theme.t3;
+                    font-family: Theme.family-for(self.text);
+                    font-size: Theme.body-size;
+                    wrap: word-wrap;
+                    min-width: 0px;
+                }
+                if !AppData.git-ok : Text {
+                    text: "Git 未就绪：「① 准备全员」当前被禁用；请先在「设置」完成 Git 检测。";
+                    color: Theme.warn-fg;
+                    font-size: Theme.secondary-size;
+                    wrap: word-wrap;
+                }
+                if AppData.batch-can-freeze : Text {
+                    text: "全员已准备完成，请点击「② 冻结批次」；冻结前不会写入任何派发意图。";
+                    color: Theme.info-fg;
+                    font-size: Theme.secondary-size;
+                    wrap: word-wrap;
+                }
+                if AppData.batch-can-commit : Text {
+                    text: "批次已冻结并形成屏障，请点击「③ 确认提交」；确认后严格串行，任何失败立即停止后续。";
+                    color: Theme.warn-fg;
+                    font-size: Theme.secondary-size;
+                    wrap: word-wrap;
+                }
+
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Text { text: "批次"; color: Theme.t3; font-size: Theme.secondary-size; vertical-alignment: center; }
+                    if AppData.batch-id == "" : Text { text: "尚未创建"; color: Theme.t2; font-size: Theme.secondary-size; vertical-alignment: center; }
+                    if AppData.batch-id != "" : CodeTag { text: AppData.batch-id; tone: "info"; }
+                    if AppData.batch-summary != "" : Text {
+                        text: "· " + AppData.batch-summary;
+                        color: Theme.warn-fg;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.secondary-size;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // 选择批次成员
+        Card {
+            vertical-stretch: 0;
+            clip: true;
+            VerticalLayout {
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-4;
+                    padding-top: Theme.space-3;
+                    padding-bottom: Theme.space-3;
+                    spacing: Theme.space-2;
+                    SectionTitle { text: "选择批次成员"; horizontal-stretch: 1; }
+                    Text {
+                        text: "已选 \{AppData.batch-project-count} 项";
+                        color: Theme.t3;
+                        font-size: Theme.secondary-size;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-4;
+                    padding-top: Theme.space-2;
+                    padding-bottom: Theme.space-2;
+                    spacing: Theme.space-3;
+                    SearchBar {
+                        horizontal-stretch: 1;
+                        text <=> AppData.batch-project-search;
+                        enabled: !AppData.batch-only-selected;
+                        search-placeholder: "搜索项目名、路径或分支…";
+                        edited(t) => { root.batch-filter-changed(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        GCheckBox {
+                            label: AppData.narrow ? "仅已选" : "仅看已选";
+                            checked <=> AppData.batch-only-selected;
+                            toggled(v) => { root.batch-filter-changed(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.table-header-height;
+                    background: Theme.bg-table-header;
+                    HorizontalLayout {
+                        padding-left: Theme.space-4;
+                        padding-right: Theme.space-3;
+                        spacing: Theme.space-2;
+                        DataTableHeader { text: "选"; width: 28px; }
+                        DataTableHeader { text: "项目"; horizontal-stretch: 2; }
+                        if !AppData.narrow : DataTableHeader { text: "当前分支"; width: 140px; }
+                        DataTableHeader { text: "状态"; width: 86px; }
+                    }
+                }
+
+                if AppData.batch-projects.length == 0 : VerticalLayout {
+                    padding: Theme.space-6;
+                    alignment: center;
+                    Text {
+                        text: AppData.batch-only-selected ? "尚未勾选项目" : "没有匹配的项目";
+                        color: Theme.t3;
+                        font-size: Theme.secondary-size;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                for p in AppData.batch-projects : DataTableRow {
+                    selected: p.batch-selected;
+                    interactive: false;
+                    row-height: Theme.overview-row-height;
+                    VerticalLayout {
+                        width: 28px;
+                        alignment: center;
+                        GCheckBox {
+                            checked: p.batch-selected;
+                            enabled: p.status == "Valid";
+                            toggled(_) => { root.toggle-batch(p.id); }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 2;
+                        min-width: 0px;
+                        alignment: center;
+                        spacing: 1px;
+                        CellText {
+                            text: p.name;
+                            color: p.status == "Valid" ? Theme.t1 : Theme.t3;
+                            font-weight: Theme.medium;
+                        }
+                        CellText {
+                            text: p.path;
+                            mono: true;
+                            color: Theme.t3;
+                            font-size: Theme.caption-size;
+                        }
+                    }
+                    if !AppData.narrow : VerticalLayout {
+                        width: 140px;
+                        alignment: center;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            BranchPill {
+                                branch: p.branch == "" ? "—" : p.branch;
+                                tone: p.branch == "" ? "muted" : "default";
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        width: 86px;
+                        alignment: center;
+                        Badge { text: p.status-label; tone: p.status == "Valid" ? "ok" : "warn"; dot: p.status != "Valid"; }
+                    }
+                }
+            }
+        }
+
+        // 成员进度（严格串行）
+        if AppData.batch-rows.length > 0 : Card {
+            vertical-stretch: 0;
+            clip: true;
+            VerticalLayout {
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-4;
+                    padding-top: Theme.space-3;
+                    padding-bottom: Theme.space-3;
+                    spacing: Theme.space-2;
+                    SectionTitle { text: "成员进度（严格串行）"; horizontal-stretch: 1; }
+                    Badge { text: AppData.batch-state; tone: "info"; dot: true; }
+                }
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+                for m in AppData.batch-rows : DataTableRow {
+                    interactive: false;
+                    row-height: Theme.compact-row-height + 2px;
+                    Text {
+                        text: m.seq;
+                        font-family: Theme.mono-for(self.text);
+                        color: Theme.t3;
+                        font-size: Theme.caption-size;
+                        width: 34px;
+                        vertical-alignment: center;
+                    }
+                    if !AppData.narrow : CellText {
+                        text: m.project;
+                        width: 196px;
+                        font-weight: Theme.medium;
+                    }
+                    if AppData.narrow : CellText {
+                        text: m.project;
+                        horizontal-stretch: 1;
+                        font-weight: Theme.medium;
+                    }
+                    VerticalLayout {
+                        width: AppData.narrow ? 94px : 128px;
+                        alignment: center;
+                        Badge {
+                            text: m.state;
+                            tone: m.state == "LocalPending" ? "ok" : (m.state == "Prepared" ? "info" : "err");
+                        }
+                    }
+                    if !AppData.narrow : CellText {
+                        text: m.detail;
+                        color: Theme.t3;
+                        font-size: Theme.secondary-size;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        CollapsibleHint {
+            summary: "批量事务边界：全员准备 → 冻结屏障 → 显式确认 → 严格串行；任何失败立即停止后续。";
+            tone: "warn";
+            icon: "shield";
+            details: "• 准备阶段逐成员计算并锚定私有结果；存在失败成员则原批次不重跑，请新建批次。\n• 冻结后形成持久屏障（ReadyToCommit），提交前不写入任何派发意图。\n• 确认后按成员顺序严格串行；门禁失败、拒绝或结果未知时停止未开始项，已确认结果不可自动回滚；重启后绝不续发。\n• 批量合并结果保留为「本地待应用」，不会自动推送远端。";
+        }
+    }
+
+    // 源 / 目标分支页内覆盖层
+    if AppData.batch-source-open : source-panel := DropdownPanel {
+        x: clamp(batch-source-picker.panel-anchor-x - batch-dismiss.absolute-position.x, 0px, max(0px, root.width - batch-source-picker.width));
+        y: batch-source-picker.panel-anchor-y - batch-dismiss.absolute-position.y + batch-source-picker.height + 4px;
+        width: batch-source-picker.width;
+        options: AppData.batch-source-options;
+        selected: AppData.batch-source-text;
+        empty-text: AppData.batch-source-query == "" ? "所选项目无共同源分支" : "无匹配分支";
+        chosen(i) => { AppData.batch-source-open = false; root.batch-source-chosen(i); }
+    }
+    if AppData.batch-target-open : target-panel := DropdownPanel {
+        x: clamp(batch-target-picker.panel-anchor-x - batch-dismiss.absolute-position.x, 0px, max(0px, root.width - batch-target-picker.width));
+        y: batch-target-picker.panel-anchor-y - batch-dismiss.absolute-position.y + batch-target-picker.height + 4px;
+        width: batch-target-picker.width;
+        options: AppData.batch-target-options;
+        selected: AppData.batch-target-text;
+        empty-text: AppData.batch-target-query == "" ? "所选项目无共同目标分支" : "无匹配分支";
+        chosen(i) => { AppData.batch-target-open = false; root.batch-target-chosen(i); }
+    }
+}

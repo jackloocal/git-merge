@@ -1,13 +1,14 @@
 //! Independent, explicitly confirmed branch deletion. Never changes HEAD, worktree files,
-//! Git configuration, other references or the existing merge/push execution paths.
-use crate::db::{now_secs, Db};
-use crate::error::{redact, GfmError, Result};
-use crate::git::{base_args, is_full_branch_ref, is_oid, GitRunner};
+//! unrelated references or the existing merge/push execution paths. Local deletion keeps
+//! Git's expected-old-OID compare-and-delete at the actual ref mutation boundary.
+use crate::db::{Db, now_secs};
+use crate::error::{GfmError, Result, redact};
+use crate::git::{GitRunner, base_args, is_full_branch_ref, is_oid};
 use crate::identity;
 use crate::model::{CleanupState, LocalOutcome, RemoteEffect, RemoteObservation, TxPhase};
 use crate::process::{
-    run_managed, RunOutcome, RunSpec, STD_TIMEOUT_FETCH, STD_TIMEOUT_LOCAL, STD_TIMEOUT_LSREMOTE,
-    STD_TIMEOUT_PUSH,
+    RunOutcome, RunSpec, STD_TIMEOUT_FETCH, STD_TIMEOUT_LOCAL, STD_TIMEOUT_LSREMOTE,
+    STD_TIMEOUT_PUSH, run_managed,
 };
 use crate::tx::{TxEngine, WriteIntent};
 use rusqlite::params;
@@ -82,6 +83,21 @@ fn state_error(detail: impl Into<String>) -> GfmError {
 fn complete(out: &RunOutcome) -> bool {
     out.code == Some(0) && !out.truncated && !out.timed_out && !out.cancelled && !out.killed_by_job
 }
+
+/// Build Git's compare-and-delete command from the ref and OID frozen at preflight.
+/// Keeping the expected value in the mutation closes the final query-to-write race.
+fn local_delete_args(full_ref: &str, expected_old: &str) -> Result<Vec<String>> {
+    if !is_full_branch_ref(full_ref) || !is_oid(expected_old) {
+        return Err(GfmError::Invariant(
+            "local delete compare-and-delete arguments invalid",
+        ));
+    }
+    Ok(["update-ref", "--no-deref", "-d", full_ref, expected_old]
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect())
+}
+
 impl DeleteEngine<'_> {
     fn run(
         &self,
@@ -184,9 +200,7 @@ impl DeleteEngine<'_> {
         }
         let raw_endpoint = (*urls.first().unwrap()).to_string();
         let endpoint = if raw_endpoint.contains("://")
-            || (!raw_endpoint.contains('\\')
-                && raw_endpoint.contains('@')
-                && raw_endpoint.contains(':'))
+            || crate::porcelain::scp_endpoint_parts(&raw_endpoint).is_some()
         {
             let scheme = raw_endpoint
                 .split_once("://")
@@ -304,6 +318,49 @@ impl DeleteEngine<'_> {
             }
         }
         Ok(refs)
+    }
+    /// This is the last Git query before dispatch. A missing, duplicate or different
+    /// reference never authorizes deletion, even when the earlier preflight passed.
+    fn verify_frozen_ref(&self, target: &DeleteTarget, cancel: &AtomicBool) -> Result<()> {
+        if self.verify_project(&target.project)? != target.identity_generation {
+            return Err(state_error("删除派发前项目身份代次已变化"));
+        }
+        let full = format!("refs/heads/{}", target.branch);
+        let observed = match target.scope {
+            DeleteScope::Local => self
+                .local_refs(&target.project, cancel)?
+                .remove(&target.branch),
+            DeleteScope::Remote => {
+                let endpoint = target
+                    .endpoint
+                    .as_deref()
+                    .ok_or_else(|| state_error("远端端点缺失"))?;
+                let text = self.text(
+                    &target.project,
+                    &["ls-remote", "--heads", "--refs", "--", endpoint, &full],
+                    STD_TIMEOUT_LSREMOTE,
+                    cancel,
+                )?;
+                let mut found = None;
+                for line in text.lines() {
+                    let (oid, observed_ref) = line
+                        .split_once('\t')
+                        .ok_or_else(|| state_error("删除前的远端引用查询格式异常"))?;
+                    if observed_ref != full
+                        || !is_oid(oid)
+                        || oid.bytes().all(|b| b == b'0')
+                        || found.replace(oid.to_string()).is_some()
+                    {
+                        return Err(state_error("删除前的远端引用查询包含意外或重复引用"));
+                    }
+                }
+                found
+            }
+        };
+        if observed.as_deref() != Some(target.expected_old.as_str()) {
+            return Err(state_error("删除前目标分支已变化或消失，请重新预检"));
+        }
+        Ok(())
     }
     pub fn candidates(
         &self,
@@ -559,6 +616,74 @@ impl DeleteEngine<'_> {
         writeln!(f, "[delete] {} {}", result.status, result.detail)?;
         Ok(())
     }
+    /// Commit the exact acknowledgement, its hash and the projected result together.
+    /// A disk/constraint failure must not leave an accepted observation without its
+    /// final outcome (or let cleanup imply that the result was safely recorded).
+    fn record_remote_ack(
+        &self,
+        attempt: &str,
+        intent: &WriteIntent,
+        out: &RunOutcome,
+        accepted: bool,
+    ) -> Result<()> {
+        let endpoint_hash = intent.endpoint_hash.as_deref().ok_or(GfmError::Invariant(
+            "delete acknowledgement has no endpoint",
+        ))?;
+        let remote = intent
+            .remote_name
+            .as_deref()
+            .ok_or(GfmError::Invariant("delete acknowledgement has no remote"))?;
+        let hash = format!("{:x}", Sha256::digest(&out.stdout));
+        let evidence = if accepted {
+            "porcelain_accepted"
+        } else {
+            "porcelain_rejected"
+        };
+        let effect = if accepted {
+            RemoteEffect::AckAccepted
+        } else {
+            RemoteEffect::AckRejected
+        };
+        let detail = serde_json::json!({
+            "deleted_ref": intent.full_ref,
+            "expected_old": intent.expected_old,
+            "reason": redact(&String::from_utf8_lossy(&out.stderr)),
+        })
+        .to_string();
+        self.db.write(|c| {
+            let txid: String = c.query_row(
+                "SELECT tx_id FROM attempts WHERE id=?1 AND tx_id=?2",
+                params![attempt, intent.tx_id],
+                |r| r.get(0),
+            )?;
+            c.execute(
+                "INSERT INTO remote_observations(attempt_id,observed_at,remote_name,ref_name,
+                   endpoint_hash,observation,source,raw_sha256,porcelain_result)
+                 VALUES (?1,?2,?3,?4,?5,'NotChecked','push_porcelain',?6,?7)",
+                params![
+                    attempt,
+                    now_secs(),
+                    remote,
+                    intent.full_ref,
+                    endpoint_hash,
+                    hash,
+                    if accepted { "accepted" } else { "rejected" }
+                ],
+            )?;
+            c.execute(
+                "INSERT INTO attempt_outcomes(attempt_id,revision,effect_evidence,remote_effect,
+                   local_outcome,cleanup_state,detail_json,recorded_at,is_final)
+                 VALUES (?1,1,?2,?3,'NotRequested','Clean',?4,?5,1)",
+                params![attempt, evidence, effect.as_str(), detail, now_secs()],
+            )?;
+            c.execute(
+                "UPDATE transactions SET remote_effect=?2,remote_observation='NotChecked',
+                   local_outcome='NotRequested',cleanup_state='Clean',updated_at=?3 WHERE id=?1",
+                params![txid, effect.as_str(), now_secs()],
+            )?;
+            Ok(())
+        })
+    }
     pub fn execute(&self, target: &DeleteTarget, cancel: &AtomicBool) -> Result<DeleteResult> {
         let op = self.open_operation(target)?;
         let mut dispatched = None;
@@ -570,6 +695,7 @@ impl DeleteEngine<'_> {
                 let known = match final_evidence.as_deref() {
                     Some("local_applied" | "porcelain_accepted") => Some("success"),
                     Some("porcelain_rejected") => Some("failed"),
+                    Some("no_dispatch") => Some("failed"),
                     _ => None,
                 };
                 let tx = TxEngine {
@@ -710,8 +836,9 @@ impl DeleteEngine<'_> {
             checks.push(("endpoint_gate", true));
         }
         tx.insert_preflight(&attempt, &checks)?;
-        // Recheck after intent persistence, immediately before launching. The old-OID CAS
-        // still protects the actual mutation; Git has no atomic checkout+ref CAS primitive.
+        // Recheck the full identity, worktree and eligibility state after persisting
+        // intent. The frozen reference itself is checked again after launch admission,
+        // immediately before the process starts.
         let final_guard = (|| -> Result<()> {
             let mut final_target = target.clone();
             final_target.eligible = false;
@@ -749,20 +876,34 @@ impl DeleteEngine<'_> {
         }
         tx.mark_launched(&attempt)?;
         *dispatched = Some((txid.clone(), attempt.clone()));
+        if let Err(error) = self.verify_frozen_ref(target, cancel) {
+            let stopped = matches!(error, GfmError::Cancelled);
+            let reason = redact(&error.to_string());
+            tx.record_outcome(
+                &attempt,
+                "no_dispatch",
+                RemoteEffect::NotDispatched,
+                RemoteObservation::NotChecked,
+                LocalOutcome::NotRequested,
+                CleanupState::Clean,
+                serde_json::json!({"reason":reason}),
+            )?;
+            tx.advance(&txid, TxPhase::Recording, kind, None)?;
+            tx.advance(&txid, TxPhase::Cleaning, kind, None)?;
+            tx.cleanup(&txid, CleanupState::Clean)?;
+            tx.advance(&txid, TxPhase::Closed, kind, None)?;
+            return Ok(self.result(
+                target,
+                if stopped { "cancelled" } else { "failed" },
+                format!("删除未派发：{reason}"),
+            ));
+        }
         let run = match target.scope {
-            DeleteScope::Local => self.run(
-                p,
-                &[
-                    "update-ref",
-                    "--no-deref",
-                    "-d",
-                    &full,
-                    &target.expected_old,
-                ],
-                false,
-                STD_TIMEOUT_LOCAL,
-                cancel,
-            ),
+            DeleteScope::Local => {
+                let args = local_delete_args(&full, &target.expected_old)?;
+                let args: Vec<_> = args.iter().map(String::as_str).collect();
+                self.run(p, &args, false, STD_TIMEOUT_LOCAL, cancel)
+            }
             DeleteScope::Remote => self.run(
                 p,
                 &[
@@ -823,27 +964,18 @@ impl DeleteEngine<'_> {
             }
             DeleteScope::Remote => match run {
                 Ok(out) => {
-                    let class = classify_delete(&out, &full);
+                    let class = classify_delete(
+                        &out,
+                        &full,
+                        target
+                            .endpoint
+                            .as_deref()
+                            .ok_or_else(|| state_error("远端端点缺失"))?,
+                    );
                     let detail = redact(&String::from_utf8_lossy(&out.stderr));
                     match class {
                         Some(true) => {
-                            tx.record_push_porcelain_observation(
-                                &attempt,
-                                &target.remote,
-                                &full,
-                                endpoint_hash.as_deref().unwrap(),
-                                &out.stdout,
-                                true,
-                            )?;
-                            tx.record_outcome(
-                                &attempt,
-                                "porcelain_accepted",
-                                RemoteEffect::AckAccepted,
-                                RemoteObservation::NotChecked,
-                                LocalOutcome::NotRequested,
-                                CleanupState::Clean,
-                                serde_json::json!({"deleted_ref":full}),
-                            )?;
+                            self.record_remote_ack(&attempt, &intent, &out, true)?;
                             (
                                 "success",
                                 format!(
@@ -853,23 +985,7 @@ impl DeleteEngine<'_> {
                             )
                         }
                         Some(false) => {
-                            tx.record_push_porcelain_observation(
-                                &attempt,
-                                &target.remote,
-                                &full,
-                                endpoint_hash.as_deref().unwrap(),
-                                &out.stdout,
-                                false,
-                            )?;
-                            tx.record_outcome(
-                                &attempt,
-                                "porcelain_rejected",
-                                RemoteEffect::AckRejected,
-                                RemoteObservation::NotChecked,
-                                LocalOutcome::NotRequested,
-                                CleanupState::Clean,
-                                serde_json::json!({"reason":detail}),
-                            )?;
+                            self.record_remote_ack(&attempt, &intent, &out, false)?;
                             ("failed", format!("远端拒绝删除：{detail}"))
                         }
                         None => {
@@ -905,15 +1021,68 @@ impl DeleteEngine<'_> {
 
 /// Actual `--porcelain` status is <flag> TAB <from>:<to> TAB <summary>.
 /// An exact single deletion acknowledgement is required; later ls-remote is never ACK.
-fn classify_delete(out: &RunOutcome, full: &str) -> Option<bool> {
+fn classify_delete(out: &RunOutcome, full: &str, endpoint: &str) -> Option<bool> {
     if out.truncated || out.timed_out || out.cancelled || out.killed_by_job {
         return None;
     }
     let text = std::str::from_utf8(&out.stdout).ok()?;
-    let mut statuses = Vec::new();
-    for line in text.lines() {
-        if line == "Done" || line.starts_with("To ") || line.is_empty() {
+    if !text.ends_with('\n')
+        || text.contains('\0')
+        || !is_full_branch_ref(full)
+        || endpoint.is_empty()
+    {
+        return None;
+    }
+    let mut status = None;
+    let mut header_seen = false;
+    let mut done_seen = false;
+    // Git removes URL/SCP login information from its display header. Preserve
+    // the host and path, binding the report to this attempt's frozen endpoint.
+    let display_endpoint = if let Some((scheme, rest)) = endpoint.split_once("://") {
+        let authority_end = rest.find('/').unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        format!(
+            "{scheme}://{}{}",
+            authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, host)| host),
+            &rest[authority_end..]
+        )
+    } else if !endpoint.contains('\\') && endpoint.contains(':') {
+        endpoint
+            .rsplit_once('@')
+            .map_or(endpoint, |(_, rest)| rest)
+            .to_string()
+    } else {
+        endpoint.to_string()
+    };
+    for raw in text.split_terminator('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.is_empty() || line.chars().any(|c| c.is_control() && c != '\t') {
+            return None;
+        }
+        if let Some(reported_endpoint) = line.strip_prefix("To ") {
+            if header_seen
+                || status.is_some()
+                || done_seen
+                || reported_endpoint.is_empty()
+                || reported_endpoint.contains('\t')
+                || (reported_endpoint != endpoint && reported_endpoint != display_endpoint)
+            {
+                return None;
+            }
+            header_seen = true;
             continue;
+        }
+        if line == "Done" {
+            if status.is_none() || done_seen {
+                return None;
+            }
+            done_seen = true;
+            continue;
+        }
+        if status.is_some() || done_seen {
+            return None;
         }
         let parts: Vec<_> = line.split('\t').collect();
         if parts.len() != 3 || parts[0].len() != 1 {
@@ -923,14 +1092,268 @@ fn classify_delete(out: &RunOutcome, full: &str) -> Option<bool> {
         if !from.is_empty() || to != full {
             return None;
         }
-        statuses.push((parts[0], parts[2]));
+        status = Some((parts[0], parts[2]));
     }
-    if statuses.len() != 1 {
+    if !header_seen || !done_seen {
         return None;
     }
-    match statuses[0] {
-        ("-", _) if out.code == Some(0) => Some(true),
-        ("!", summary) if summary.starts_with("[remote rejected]") => Some(false),
+    // Git redacts credentials in its human-readable `To` line. Compare that exact
+    // display value with the endpoint frozen into this attempt.
+    match status? {
+        ("-", "[deleted]") if out.code == Some(0) => Some(true),
+        ("!", summary)
+            if out.code.is_some_and(|code| code != 0)
+                && summary
+                    .strip_prefix("[remote rejected] ")
+                    .is_some_and(|reason| !reason.is_empty()) =>
+        {
+            Some(false)
+        }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FULL: &str = "refs/heads/feature/old";
+
+    fn classify(out: &RunOutcome, full: &str) -> Option<bool> {
+        classify_delete(out, full, "test-remote")
+    }
+
+    fn report(statuses: &str) -> String {
+        format!("To test-remote\n{statuses}Done\n")
+    }
+
+    fn output(stdout: impl Into<Vec<u8>>, code: Option<i32>) -> RunOutcome {
+        RunOutcome {
+            code,
+            stdout: stdout.into(),
+            stderr: Vec::new(),
+            truncated: false,
+            timed_out: false,
+            cancelled: false,
+            killed_by_job: false,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn local_delete_mutation_keeps_the_frozen_oid_compare() {
+        struct TempRepo(PathBuf);
+        impl Drop for TempRepo {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gfm-delete-cas-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let _cleanup = TempRepo(root.clone());
+        let work = root.join("work");
+        let exe = crate::git::locate_git("").unwrap();
+
+        let run_git = |args: &[&str], expected_code: i32| {
+            let args: Vec<_> = base_args(false)
+                .into_iter()
+                .chain(args.iter().map(OsString::from))
+                .collect();
+            let outcome = run_managed(&RunSpec {
+                exe: &exe,
+                args: &args,
+                cwd: Some(&work),
+                extra_env: &[],
+                read_only: false,
+                timeout: STD_TIMEOUT_LOCAL,
+                cancel: None,
+                output_limit: 64 * 1024,
+            })
+            .unwrap();
+            assert_eq!(
+                outcome.code,
+                Some(expected_code),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&outcome.stderr)
+            );
+            outcome
+        };
+
+        let init_args = ["init", "-b", "main", work.to_str().unwrap()];
+        let args: Vec<_> = base_args(false)
+            .into_iter()
+            .chain(init_args.iter().map(OsString::from))
+            .collect();
+        let init = run_managed(&RunSpec {
+            exe: &exe,
+            args: &args,
+            cwd: Some(&root),
+            extra_env: &[],
+            read_only: false,
+            timeout: STD_TIMEOUT_LOCAL,
+            cancel: None,
+            output_limit: 64 * 1024,
+        })
+        .unwrap();
+        assert_eq!(
+            init.code,
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&init.stderr)
+        );
+        for (key, value) in [
+            ("user.name", "Delete Test"),
+            ("user.email", "delete@example.test"),
+        ] {
+            run_git(&["config", key, value], 0);
+        }
+        std::fs::write(work.join("base.txt"), "base\n").unwrap();
+        run_git(&["add", "base.txt"], 0);
+        run_git(&["commit", "-m", "base"], 0);
+        run_git(&["branch", "feature/old"], 0);
+        let frozen = String::from_utf8(run_git(&["rev-parse", "refs/heads/feature/old"], 0).stdout)
+            .unwrap()
+            .trim()
+            .to_string();
+        std::fs::write(work.join("next.txt"), "next\n").unwrap();
+        run_git(&["add", "next.txt"], 0);
+        run_git(&["commit", "-m", "next"], 0);
+        let moved = String::from_utf8(run_git(&["rev-parse", "refs/heads/main"], 0).stdout)
+            .unwrap()
+            .trim()
+            .to_string();
+        assert_ne!(frozen, moved);
+        // Simulate the external writer winning after preflight: this replacement is
+        // still merged into HEAD, so a name-only `branch -d` could remove it.
+        run_git(
+            &["update-ref", "refs/heads/feature/old", &moved, &frozen],
+            0,
+        );
+
+        let args = local_delete_args("refs/heads/feature/old", &frozen).unwrap();
+        let args: Vec<_> = base_args(false)
+            .into_iter()
+            .chain(args.iter().map(OsString::from))
+            .collect();
+        let outcome = run_managed(&RunSpec {
+            exe: &exe,
+            args: &args,
+            cwd: Some(&work),
+            extra_env: &[],
+            read_only: false,
+            timeout: STD_TIMEOUT_LOCAL,
+            cancel: None,
+            output_limit: 64 * 1024,
+        })
+        .unwrap();
+        assert_ne!(
+            outcome.code,
+            Some(0),
+            "stale frozen OID must reject deletion"
+        );
+        assert_eq!(
+            String::from_utf8(run_git(&["rev-parse", "refs/heads/feature/old"], 0).stdout)
+                .unwrap()
+                .trim(),
+            moved,
+            "the newer merged branch value must survive the compare-and-delete"
+        );
+    }
+
+    #[test]
+    fn exact_complete_delete_ack_and_server_rejection_are_distinct() {
+        let accepted = format!("To test-remote\n-\t:{FULL}\t[deleted]\nDone\n");
+        assert_eq!(
+            classify(&output(accepted.clone(), Some(0)), FULL),
+            Some(true)
+        );
+        assert_eq!(classify(&output(accepted, Some(1)), FULL), None);
+        let rejected = format!(
+            "To test-remote\r\n!\t:{FULL}\t[remote rejected] (deletion prohibited)\r\nDone\r\n"
+        );
+        assert_eq!(
+            classify(&output(rejected.clone(), Some(1)), FULL),
+            Some(false)
+        );
+        assert_eq!(classify(&output(rejected, Some(0)), FULL), None);
+    }
+
+    #[test]
+    fn unexpected_or_additional_statuses_never_acknowledge_delete() {
+        let valid_status = format!("-\t:{FULL}\t[deleted]\n");
+        for text in [
+            report(&format!("-\t:{FULL}\t[up to date]\n")),
+            report(&format!("-\t:{FULL}\t\n")),
+            report(&format!("*\t:{FULL}\t[new branch]\n")),
+            report(&format!("+\t:{FULL}\tforced update\n")),
+            report(&format!("=\t:{FULL}\t[up to date]\n")),
+            report(&format!(" \t:{FULL}\told..new\n")),
+            report(&format!("-\trefs/heads/source:{FULL}\t[deleted]\n")),
+            report("-\t:refs/heads/another\t[deleted]\n"),
+            report(&format!("{valid_status}{valid_status}")),
+            report(&format!(
+                "{valid_status}*\t:refs/heads/another\t[new branch]\n"
+            )),
+            format!("To first\nTo second\n{valid_status}Done\n"),
+            format!("To test-remote\nDone\n{valid_status}"),
+            format!("To test-remote\n{valid_status}Done\nDone\n"),
+            format!("To test-remote\n{valid_status}Done\nTo late\n"),
+            format!("To test-remote\nunexpected output\n{valid_status}Done\n"),
+            format!("To test-remote\n{valid_status}\nDone\n"),
+            format!("To \n{valid_status}Done\n"),
+            format!("To bad\tendpoint\n{valid_status}Done\n"),
+            format!("-\t:{FULL}\t[deleted]\0\n"),
+            format!("-\t:{FULL}\t[deleted]"),
+        ] {
+            assert_eq!(
+                classify(&output(text.clone(), Some(0)), FULL),
+                None,
+                "accepted {text:?}"
+            );
+        }
+        for summary in [
+            "[rejected] (stale info)",
+            "[remote failure]",
+            "[remote rejected]forged",
+        ] {
+            let text = report(&format!("!\t:{FULL}\t{summary}\n"));
+            assert_eq!(classify(&output(text, Some(1)), FULL), None);
+        }
+        let mismatch = format!("To unexpected\n{valid_status}Done\n");
+        assert_eq!(classify(&output(mismatch, Some(0)), FULL), None);
+        let credential = format!("To https://example.test/repo.git\n-\t:{FULL}\t[deleted]\nDone\n");
+        assert_eq!(
+            classify_delete(
+                &output(credential, Some(0)),
+                FULL,
+                "https://user:pw@example.test/repo.git",
+            ),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn incomplete_process_or_invalid_utf8_never_acknowledges_delete() {
+        let valid = report(&format!("-\t:{FULL}\t[deleted]\n")).into_bytes();
+        let mut malformed = valid.clone();
+        malformed.extend_from_slice(&[0xff, b'\n']);
+        assert_eq!(classify(&output(malformed, Some(0)), FULL), None);
+        assert_eq!(classify(&output(valid.clone(), None), FULL), None);
+        for index in 0..4 {
+            let mut out = output(valid.clone(), Some(0));
+            match index {
+                0 => out.truncated = true,
+                1 => out.timed_out = true,
+                2 => out.cancelled = true,
+                _ => out.killed_by_job = true,
+            }
+            assert_eq!(classify(&out, FULL), None);
+        }
     }
 }

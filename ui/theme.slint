@@ -1,0 +1,162 @@
+// 设计令牌：浅色现代工作台 / 深色克制层级，双主题由 `dark` 统一切换。
+// Rust 侧只读取 bg-layer / t1 用于 DWM 标题栏，并写入系统字体族；不打包字体文件。
+
+export global Theme {
+    // ---- 字体族：全部来自 Windows 已安装字体 ----
+    in-out property <string> ui-family: "Segoe UI";
+    in-out property <string> latin-family: ui-family;
+    in-out property <string> cjk-family: ui-family;
+    in-out property <string> mono-family: "Consolas";
+    pure callback is-latin(string) -> bool;
+    public pure function family-for(value: string) -> string {
+        return latin-family != ui-family && is-latin(value) ? latin-family : ui-family;
+    }
+    // 等宽仅用于 ASCII 技术文本（分支、OID、路径、ref、日志）；含中文时回退 CJK 字体，
+    // 避免 Slint 软件渲染器因单字体缺少中文字形而出现方块。
+    public pure function mono-for(value: string) -> string {
+        return is-latin(value) ? mono-family : cjk-family;
+    }
+
+    in-out property <bool> dark: false;
+
+    // ---- 表面层级 ----
+    in property <color> bg-app: dark ? #13161b : #f3f5f8;
+    in property <color> bg-canvas: dark ? #13161b : #f3f5f8;
+    in property <color> bg-sidebar: dark ? #181c22 : #ffffff;
+    in property <color> bg-layer: dark ? #181c22 : #ffffff;
+    in property <color> bg-card: dark ? #1e232b : #ffffff;
+    in property <color> bg-subtle: dark ? #161a20 : #f7f9fc;
+    in property <color> bg-log: dark ? #11151b : #f7f9fc;
+    in property <color> bg-table-header: dark ? #191e25 : #f8fafc;
+    in property <color> bg-hover: dark ? #262c36 : #f2f5f9;
+    in property <color> bg-active: dark ? #2b333f : #e8effc;
+    in property <color> bg-selected: dark ? #1f2c42 : #eef4ff;
+    in property <color> bg-disabled: dark ? #222831 : #f1f3f6;
+    in property <color> bg-accent-soft: dark ? #1b2a44 : #eaf1ff;
+    in property <color> bg-purple-soft: dark ? #261f38 : #f4f0fb;
+
+    // ---- 文本 ----
+    in property <color> t1: dark ? #edf0f5 : #1f2530;
+    in property <color> t2: dark ? #9aa4b2 : #4b5565;
+    in property <color> t3: dark ? #8792a2 : #5f6b7c;
+    in property <color> text-disabled: dark ? #778292 : #748091;
+    in property <color> on-accent: #ffffff;
+    in property <color> link: dark ? #7db1ff : #2d64c4;
+
+    // ---- 描边 ----
+    in property <color> stroke: dark ? #2d333d : #e4e8ef;
+    in property <color> stroke-sub: dark ? #262c35 : #eef1f5;
+    in property <color> stroke-control: dark ? #3a4350 : #d7dde6;
+    in property <color> stroke-check: dark ? #556171 : #a4afbf;
+    in property <color> focus-border: dark ? #6ea8ff : rgba(46, 103, 209, 0.55);
+    in property <color> focus-glow: dark ? rgba(110, 168, 255, 0.18) : rgba(46, 103, 209, 0.16);
+
+    // ---- 品牌蓝：仅主操作、激活指示与焦点环 ----
+    in property <color> acc: dark ? #6ea8ff : #2e67d1;
+    in property <color> acc-solid: dark ? #2f6bd8 : #2e67d1;
+    in property <color> acc-solid-h: dark ? #3a78e6 : #285bbb;
+    in property <color> acc-solid-p: dark ? #2559b8 : #214f9f;
+    in property <color> acc-soft: dark ? #1b2a44 : #eaf1ff;
+    in property <color> acc-border: dark ? #2c4c7d : #c6d8f8;
+
+    // ---- 语义色：低饱和浅底 + 高对比前景 ----
+    in property <color> ok: dark ? #3fb950 : #1b9a5a;
+    in property <color> ok-fg: dark ? #5adc7c : #157347;
+    in property <color> ok-bg: dark ? #132a1d : #e7f5ed;
+    in property <color> ok-border: dark ? #24482f : #bfe3cf;
+    in property <color> info: dark ? #58a6ff : #4a7bbf;
+    in property <color> info-fg: dark ? #82bcff : #2f5fa8;
+    in property <color> info-bg: dark ? #14243a : #eef4ff;
+    in property <color> info-border: dark ? #274a70 : #cbdaf5;
+    in property <color> info-surface: dark ? #152233 : #f2f6ff;
+    in property <color> warn: dark ? #d9a21b : #b37400;
+    in property <color> warn-fg: dark ? #f5cb6b : #8c5d00;
+    in property <color> warn-bg: dark ? #33280f : #fff4d8;
+    in property <color> warn-border: dark ? #5a4719 : #f0d69a;
+    in property <color> warn-surface: dark ? #282111 : #fffaf0;
+    in property <color> err: dark ? #ff8a7a : #d14338;
+    in property <color> err-fg: dark ? #ffa198 : #a82f2a;
+    in property <color> err-bg: dark ? #3a1a19 : #fff0ed;
+    in property <color> err-border: dark ? #6a2c2a : #f0c1bb;
+    in property <color> err-surface: dark ? #2a1616 : #fff7f6;
+    in property <color> err-solid: dark ? #c93a2f : #c0392f;
+    in property <color> err-solid-hover: dark ? #d6473b : #ad3027;
+    in property <color> err-solid-pressed: dark ? #a92d25 : #96281f;
+    in property <color> pur: dark ? #b98bf9 : #7a66a8;
+    in property <color> pur-fg: dark ? #d0b3ff : #614b96;
+    in property <color> pur-bg: dark ? #261d3a : #f3effb;
+    in property <color> pur-border: dark ? #453566 : #dcd2f1;
+
+    // 兼容旧令牌名（组件与历史页面仍可使用）
+    in property <color> success-border: dark ? #2a5639 : #b7dfc7;
+    in property <color> info-border-legacy: info-border;
+
+    // ---- 阴影 / 遮罩 ----
+    in property <color> shadow-color: dark ? rgba(0, 0, 0, 0.36) : rgba(27, 43, 67, 0.08);
+    in property <color> shadow-strong: dark ? rgba(0, 0, 0, 0.52) : rgba(20, 33, 55, 0.16);
+    in property <color> scrim: dark ? rgba(0, 0, 0, 0.62) : rgba(15, 23, 42, 0.44);
+
+    // ---- DPI 像素对齐 ----
+    in-out property <length> physical-pixel: 1px;
+    pure function snap(size: length) -> length {
+        return round(size / physical-pixel) * physical-pixel;
+    }
+
+    // ---- 字号与字重 ----
+    in property <length> page-title-size: snap(22px);
+    in property <length> metric-size: snap(22px);
+    in property <length> metric-size-sm: snap(19px);
+    in property <length> section-title-size: snap(15px);
+    in property <length> body-size: snap(14px);
+    in property <length> secondary-size: snap(13px);
+    in property <length> caption-size: snap(12px);
+    in property <length> micro-size: snap(11px);
+    in property <int> regular: 400;
+    in property <int> medium: 500;
+    in property <int> semibold: 600;
+    in property <length> body-line: body-size * 1.55;
+    in property <length> caption-line: caption-size * 1.5;
+    in property <length> title-line: 32px;
+
+    // ---- 图标与控件尺寸 ----
+    in property <length> icon-size: 16px;
+    in property <length> nav-icon-size: snap(18px);
+    in property <length> small-icon-size: 12px;
+    in property <length> empty-icon-size: 26px;
+    in property <length> stroke-width: snap(1px);
+    in property <float> disabled-opacity: 0.55;
+    in property <length> button-height: 34px;
+    in property <length> input-height: 34px;
+    in property <length> menu-height: 34px;
+    in property <length> badge-height: 22px;
+    in property <length> sidebar-width: 216px;
+    in property <length> topbar-height: 44px;
+    in property <length> statusbar-height: 28px;
+    in property <length> nav-height: 38px;
+    in property <length> table-header-height: 36px;
+    in property <length> compact-row-height: 42px;
+    in property <length> table-row-height: 48px;
+    in property <length> overview-row-height: 52px;
+    in property <length> radius-small: 4px;
+    in property <length> radius-control: 6px;
+    in property <length> radius-card: 8px;
+    in property <length> radius-panel: 8px;
+    in property <length> radius-modal: 12px;
+    in property <length> radius-pill: 10px;
+    in property <length> progress-height: 6px;
+    in property <length> step-size: 24px;
+
+    // ---- 4px 间距网格 ----
+    in property <length> space-1: 4px;
+    in property <length> space-2: space-1 * 2;
+    in property <length> space-3: space-1 * 3;
+    in property <length> space-4: space-1 * 4;
+    in property <length> space-5: space-1 * 5;
+    in property <length> space-6: space-1 * 6;
+    in property <length> space-8: space-1 * 8;
+    in property <length> space-10: space-1 * 10;
+
+    // ---- 动效 ----
+    in property <duration> motion-fast: 120ms;
+    in property <duration> motion-page: 150ms;
+}

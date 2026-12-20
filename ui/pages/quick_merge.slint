@@ -1,0 +1,325 @@
+// 07 快捷合并：自动匹配 develop → master/main，一键模式与可视化流向卡片。
+import { Page } from "../models.slint";
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, StatusDot, BranchPill, Divider } from "../components/primitives.slint";
+import { GButton } from "../components/buttons.slint";
+import { ComboSelect, DropdownPanel } from "../components/inputs.slint";
+import { Card, Callout } from "../components/containers.slint";
+import { Stepper, MergeRunningBanner, ExecLogPanel } from "../components/feedback.slint";
+import { MergeResultCard } from "../components/merge_shared.slint";
+
+export component QuickMergePage inherits Rectangle {
+    callback navigate(Page);
+    callback merge-project-query-changed(string);
+    callback merge-project-chosen(int);
+    callback start-quick-merge();
+    callback start-quick-merge-and-push();
+    callback push-result();
+    callback cancel-op();
+
+    private property <length> project-panel-w: min(380px, max(200px, root.width - Theme.space-8));
+    private property <string> action-hint:
+        AppData.busy ? "后台任务执行中，请稍候…" :
+        AppData.merge-options-loading ? "正在加载分支列表…" :
+        AppData.merge-project-selected-label == "" ? "请先搜索并选择项目。" :
+        !AppData.git-ok ? "Git 未就绪：请先在「设置」完成 Git 检测。" :
+        !AppData.quick-preset-ready ? "未匹配 develop → master/main 预设；请使用「自选分支合并」选择源与目标。" :
+        AppData.merge-running ? "合并执行中；停止请求不会撤回已派发的远端操作。" :
+        AppData.result-visible && AppData.result-ok && !AppData.can-push-result ? "当前没有可推送的新结果，或远端写入尚未通过门禁。" : "";
+
+    quick-dismiss := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clicked => { AppData.merge-project-combo-open = false; }
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-4;
+
+        // 页头
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            Text {
+                text: "快捷合并";
+                color: Theme.t1;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.page-title-size;
+                font-weight: Theme.semibold;
+                horizontal-stretch: AppData.narrow ? 1 : 0;
+                vertical-alignment: center;
+            }
+            if !AppData.narrow : VerticalLayout {
+                alignment: center;
+                BranchPill {
+                    branch: AppData.quick-preset-ready ? AppData.quick-source-label + " → " + AppData.quick-target-label : "未匹配预设";
+                    tone: AppData.quick-preset-ready ? "pur" : "muted";
+                    show-icon: AppData.quick-preset-ready;
+                }
+            }
+            if !AppData.narrow : Rectangle { horizontal-stretch: 1; }
+            if !AppData.narrow : Text { text: "项目"; color: Theme.t3; font-size: Theme.secondary-size; vertical-alignment: center; }
+            project-picker := ComboSelect {
+                width: AppData.narrow ? 168px : (AppData.compact ? 220px : 300px);
+                combo-text <=> AppData.merge-project-combo-text;
+                open: AppData.merge-project-combo-open;
+                placeholder: "搜索项目名称或路径…";
+                query-edited(t) => { root.merge-project-query-changed(t); }
+                toggle-open() => { AppData.merge-project-combo-open = !AppData.merge-project-combo-open; }
+                accepted() => { AppData.merge-project-combo-open = true; }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            StatusDot {
+                dot-color: AppData.merge-options-loading ? Theme.acc : (AppData.merge-project-selected-label == "" ? Theme.t3 : Theme.ok);
+                pulse: AppData.merge-options-loading;
+                size: 6px;
+            }
+            Text {
+                text: AppData.merge-project-selected-label == "" ? "请搜索并选择项目" : "已选项目：" + AppData.merge-project-selected-label;
+                color: AppData.merge-project-selected-label == "" ? Theme.t3 : Theme.t2;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.secondary-size;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if AppData.merge-options-loading : Text { text: "加载中…"; color: Theme.info-fg; font-size: Theme.caption-size; vertical-alignment: center; }
+        }
+        if AppData.merge-project-selected-label != "" && AppData.merge-options-status != "" : Text {
+            text: AppData.merge-options-status;
+            color: Theme.t3;
+            font-family: Theme.family-for(self.text);
+            font-size: Theme.caption-size;
+            wrap: word-wrap;
+        }
+
+        // 流向卡片 + 步骤条
+        Card {
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding: AppData.compact ? Theme.space-3 : Theme.space-4;
+                spacing: Theme.space-3;
+
+                HorizontalLayout {
+                    spacing: 0px;
+
+                    // 源分支
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        border-radius: Theme.radius-card;
+                        background: Theme.bg-purple-soft;
+                        border-width: Theme.stroke-width;
+                        border-color: Theme.pur-border;
+                        clip: true;
+                        VerticalLayout {
+                            Rectangle { height: 3px; background: Theme.pur; }
+                            VerticalLayout {
+                                padding: Theme.space-4;
+                                spacing: Theme.space-2;
+                                Text { text: "源分支 / SOURCE"; color: Theme.t3; font-size: Theme.caption-size; font-weight: Theme.medium; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    BranchPill {
+                                        branch: AppData.quick-preset-ready ? AppData.quick-source-label : "未匹配预设";
+                                        tone: AppData.quick-preset-ready ? "pur" : "muted";
+                                        large: true;
+                                    }
+                                }
+                                Text {
+                                    text: AppData.quick-mode-hint;
+                                    color: Theme.t3;
+                                    font-family: Theme.family-for(self.text);
+                                    font-size: Theme.caption-size;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        width: AppData.narrow ? 48px : (AppData.compact ? 72px : 104px);
+                        alignment: center;
+                        spacing: Theme.space-1;
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 17px;
+                            background: Theme.bg-card;
+                            border-width: Theme.stroke-width;
+                            border-color: Theme.pur-border;
+                            Icon { x: 9px; y: 9px; name: "zap"; size: 16px; tint: Theme.pur; }
+                        }
+                        if !AppData.narrow : Text {
+                            text: AppData.merge-running ? "计算中" : "一键合并";
+                            color: Theme.t3;
+                            font-size: Theme.caption-size;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    // 目标分支
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        border-radius: Theme.radius-card;
+                        background: Theme.bg-accent-soft;
+                        border-width: Theme.stroke-width;
+                        border-color: Theme.acc-border;
+                        clip: true;
+                        VerticalLayout {
+                            Rectangle { height: 3px; background: Theme.acc; }
+                            VerticalLayout {
+                                padding: Theme.space-4;
+                                spacing: Theme.space-2;
+                                Text { text: "目标分支 / TARGET"; color: Theme.t3; font-size: Theme.caption-size; font-weight: Theme.medium; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    BranchPill {
+                                        branch: AppData.quick-preset-ready ? AppData.quick-target-label : "—";
+                                        tone: AppData.quick-preset-ready ? "info" : "muted";
+                                        large: true;
+                                    }
+                                }
+                                Text {
+                                    text: "自动匹配 master / main（优先远端快照基线）";
+                                    color: Theme.t3;
+                                    font-family: Theme.family-for(self.text);
+                                    font-size: Theme.caption-size;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+                Stepper {
+                    steps: ["准备 / Fetch", "隔离计算", "本地落地", "远端推送"];
+                    current: AppData.merge-running
+                        ? (AppData.merge-progress-step <= 1 ? 0 : (AppData.merge-progress-step <= 3 ? 1 : (AppData.merge-progress-step <= 4 ? 2 : 3)))
+                        : (AppData.result-visible ? (AppData.result-ok ? 4 : 2) : -1);
+                    failed: AppData.result-visible && !AppData.result-ok;
+                }
+            }
+        }
+
+        // 执行控制
+        Card {
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+                if !AppData.narrow : HorizontalLayout {
+                    spacing: Theme.space-2;
+                    GButton {
+                        text: "一键合并并推送";
+                        kind: "pri";
+                        icon: "zap";
+                        enabled: !AppData.busy && !AppData.merge-options-loading && AppData.merge-project-selected-label != "" && AppData.quick-preset-ready;
+                        clicked => { root.start-quick-merge-and-push(); }
+                    }
+                    GButton {
+                        text: "仅本地合并";
+                        icon: "merge";
+                        enabled: !AppData.busy && !AppData.merge-options-loading && AppData.merge-project-selected-label != "" && AppData.quick-preset-ready;
+                        clicked => { root.start-quick-merge(); }
+                    }
+                    GButton {
+                        text: "推送远端";
+                        icon: "arrow";
+                        enabled: !AppData.busy && AppData.result-visible && AppData.result-ok && AppData.can-push-result;
+                        clicked => { root.push-result(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    GButton {
+                        text: "自选分支合并";
+                        kind: "link";
+                        icon: "arrow";
+                        clicked => { root.navigate(Page.SingleMerge); }
+                    }
+                }
+                if AppData.narrow : VerticalLayout {
+                    spacing: Theme.space-2;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        GButton {
+                            text: "一键合并并推送";
+                            kind: "pri";
+                            icon: "zap";
+                            enabled: !AppData.busy && !AppData.merge-options-loading && AppData.merge-project-selected-label != "" && AppData.quick-preset-ready;
+                            clicked => { root.start-quick-merge-and-push(); }
+                        }
+                        GButton {
+                            text: "仅本地合并";
+                            icon: "merge";
+                            enabled: !AppData.busy && !AppData.merge-options-loading && AppData.merge-project-selected-label != "" && AppData.quick-preset-ready;
+                            clicked => { root.start-quick-merge(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        GButton {
+                            text: "推送远端";
+                            icon: "arrow";
+                            enabled: !AppData.busy && AppData.result-visible && AppData.result-ok && AppData.can-push-result;
+                            clicked => { root.push-result(); }
+                        }
+                        GButton {
+                            text: "自选分支合并";
+                            kind: "link";
+                            icon: "arrow";
+                            clicked => { root.navigate(Page.SingleMerge); }
+                        }
+                    }
+                }
+                if root.action-hint != "" : Text {
+                    text: root.action-hint;
+                    color: Theme.t3;
+                    font-family: Theme.family-for(self.text);
+                    font-size: Theme.caption-size;
+                    wrap: word-wrap;
+                }
+                Callout {
+                    tone: "info";
+                    text: "按 Fetch 快照计算并更新本地目标，再使用冻结旧 OID lease 推送快进结果。";
+                }
+            }
+        }
+
+        if AppData.merge-running : MergeRunningBanner {
+            step: AppData.merge-progress-step;
+            total: AppData.merge-progress-total;
+            stage: AppData.merge-progress-stage;
+            cancel-clicked => { root.cancel-op(); }
+        }
+
+        if AppData.result-visible : MergeResultCard {}
+
+        if AppData.merge-running || AppData.merge-exec-log != "" : ExecLogPanel {
+            log-text: AppData.merge-exec-log;
+            running: AppData.merge-running;
+            result-visible: AppData.result-visible;
+            result-ok: AppData.result-ok;
+            box-height: 188px;
+        }
+    }
+
+    // 项目下拉覆盖层（页内自绘，非 PopupWindow）
+    if AppData.merge-project-combo-open : DropdownPanel {
+        x: clamp(project-picker.panel-anchor-x - quick-dismiss.absolute-position.x - (root.project-panel-w - project-picker.width), 0px, max(0px, root.width - root.project-panel-w));
+        y: project-picker.panel-anchor-y - quick-dismiss.absolute-position.y + project-picker.height + 4px;
+        width: root.project-panel-w;
+        options: AppData.merge-project-options;
+        selected: AppData.merge-project-combo-text;
+        chosen(i) => { AppData.merge-project-combo-open = false; root.merge-project-chosen(i); }
+    }
+}

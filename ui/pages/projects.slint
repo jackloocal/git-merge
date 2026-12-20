@@ -1,0 +1,389 @@
+// 03 项目管理：页头主次按钮 + 可折叠根目录条 + 分段筛选 + 紧凑项目表。
+import { Page } from "../models.slint";
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, StatusDot, BranchPill, CodeTag, Divider } from "../components/primitives.slint";
+import { GButton, SegmentedControl } from "../components/buttons.slint";
+import { SearchBar } from "../components/inputs.slint";
+import { DataTableHeader, DataTableRow, CellText } from "../components/table.slint";
+import { Card, CollapsibleHint, EmptyState, PageHeader, SectionTitle } from "../components/containers.slint";
+
+export component ProjectsPage inherits VerticalLayout {
+    callback add-project();
+    callback scan-root();
+    callback rescan-root(string);
+    callback refresh-project(int);
+    callback refresh-all-projects();
+    callback archive-project(int);
+    callback toggle-favorite(int);
+    callback open-project(int);
+    callback filter-changed();
+
+    vertical-stretch: 0;
+    spacing: Theme.space-4;
+
+    PageHeader {
+        title: "项目管理";
+        subtitle: "\{AppData.projects.length} 个 Git 项目 · \{AppData.roots.length} 个根目录 · 数据已持久化，重启自动恢复";
+        GButton {
+            text: "刷新全部";
+            icon: "refresh";
+            icon-only: AppData.narrow;
+            tip: "刷新全部项目状态";
+            enabled: !AppData.busy && AppData.projects.length > 0;
+            clicked => { root.refresh-all-projects(); }
+        }
+        GButton {
+            text: "扫描根目录";
+            icon: "search";
+            icon-only: AppData.narrow;
+            tip: "扫描根目录（只读发现 Git 仓库）";
+            enabled: !AppData.busy && !AppData.folder-picker-open;
+            clicked => { root.scan-root(); }
+        }
+        GButton {
+            text: "添加项目";
+            kind: "pri";
+            icon: "plus";
+            enabled: !AppData.busy && !AppData.folder-picker-open;
+            clicked => { root.add-project(); }
+        }
+    }
+
+    // 可折叠的扫描根目录管理条
+    Card {
+        vertical-stretch: 0;
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-3;
+                padding-top: Theme.space-2;
+                padding-bottom: Theme.space-2;
+                spacing: Theme.space-3;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: Theme.radius-control;
+                        background: Theme.bg-subtle;
+                        border-width: Theme.stroke-width;
+                        border-color: Theme.stroke-sub;
+                        Icon { x: 6px; y: 6px; name: "folder"; size: 16px; tint: Theme.t2; }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 1px;
+                    Text {
+                        text: "扫描根目录 · \{AppData.roots.length} 个";
+                        color: Theme.t1;
+                        font-size: Theme.secondary-size;
+                        font-weight: Theme.medium;
+                        vertical-alignment: center;
+                    }
+                    if AppData.roots.length > 0 : CellText {
+                        text: AppData.roots[0].path;
+                        mono: true;
+                        color: Theme.t3;
+                        font-size: Theme.caption-size;
+                    }
+                    if AppData.roots.length == 0 : Text {
+                        text: "尚未添加扫描根目录；添加后按深度只读发现本地 Git 仓库";
+                        color: Theme.t3;
+                        font-size: Theme.caption-size;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        min-width: 0px;
+                    }
+                }
+                if AppData.roots.length > 0 : VerticalLayout {
+                    alignment: center;
+                    Badge { text: "已登记"; tone: "mut"; }
+                }
+                GButton {
+                    text: AppData.roots-expanded ? "收起" : "根目录管理";
+                    kind: "ghost";
+                    icon: AppData.roots-expanded ? "chevron-up" : "chevron-down";
+                    clicked => { AppData.roots-expanded = !AppData.roots-expanded; }
+                }
+            }
+
+            if AppData.roots-expanded : VerticalLayout {
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+                if AppData.roots.length == 0 : VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+                    Text {
+                        text: "尚未添加扫描根目录。添加后将按深度只读发现本地 Git 仓库，并写入强身份档案。";
+                        color: Theme.t2;
+                        font-size: Theme.secondary-size;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        GButton { text: "扫描根目录"; icon: "search"; enabled: !AppData.busy && !AppData.folder-picker-open; clicked => { root.scan-root(); } }
+                    }
+                }
+                if AppData.roots.length > 0 : VerticalLayout {
+                    for r in AppData.roots : VerticalLayout {
+                        HorizontalLayout {
+                            padding-left: Theme.space-4;
+                            padding-right: Theme.space-3;
+                            padding-top: Theme.space-2;
+                            padding-bottom: Theme.space-2;
+                            spacing: Theme.space-3;
+                            Icon { name: "folder"; size: Theme.icon-size; tint: Theme.acc; }
+                            CellText {
+                                text: r.path;
+                                mono: true;
+                                horizontal-stretch: 1;
+                            }
+                            Badge { text: "深度 \{r.depth}"; tone: "mut"; }
+                            Badge { text: "\{r.project-count} 个项目"; tone: "info"; }
+                            GButton {
+                                text: "重新扫描";
+                                kind: "ghost";
+                                icon: "refresh";
+                                icon-only: AppData.narrow;
+                                tip: "重新扫描此根目录";
+                                enabled: !AppData.busy && !AppData.folder-picker-open;
+                                clicked => { root.rescan-root(r.path); }
+                            }
+                        }
+                        Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+                    }
+                    VerticalLayout {
+                        padding-left: Theme.space-4;
+                        padding-right: Theme.space-4;
+                        padding-top: Theme.space-2;
+                        padding-bottom: Theme.space-3;
+                        Text {
+                            text: "添加与扫描只读取仓库身份（卷序列号 + File ID）和分支信息，绝不修改你的任何文件。移除项目仅归档历史与身份谱系，绝不删除磁盘文件。";
+                            color: Theme.t3;
+                            font-size: Theme.caption-size;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 搜索 & 分段筛选
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        SearchBar {
+            width: AppData.narrow ? 128px : (AppData.compact ? 220px : 280px);
+            text <=> AppData.project-search;
+            search-placeholder: "搜索项目名称或路径…";
+            edited(t) => { root.filter-changed(); }
+        }
+        if !AppData.narrow : SegmentedControl {
+            model: ["全部 \{AppData.projects.length}", "有效 \{AppData.valid-project-count}", "异常 \{AppData.invalid-project-count}"];
+            current: AppData.project-filter;
+            changed(i) => {
+                AppData.project-filter = i;
+                root.filter-changed();
+            }
+        }
+        if AppData.narrow : SegmentedControl {
+            model: ["全部", "有效", "异常"];
+            current: AppData.project-filter;
+            changed(i) => {
+                AppData.project-filter = i;
+                root.filter-changed();
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if !AppData.narrow : Text {
+            text: "显示 \{AppData.filtered-projects.length} / \{AppData.projects.length} 个项目";
+            color: Theme.t3;
+            font-size: Theme.secondary-size;
+            vertical-alignment: center;
+        }
+    }
+
+    // 项目表格
+    Card {
+        vertical-stretch: 0;
+        clip: true;
+        VerticalLayout {
+            if AppData.filtered-projects.length > 0 : VerticalLayout {
+                Rectangle {
+                    height: Theme.table-header-height;
+                    background: Theme.bg-table-header;
+                    HorizontalLayout {
+                        padding-left: Theme.space-4;
+                        padding-right: Theme.space-3;
+                        spacing: Theme.space-2;
+                        DataTableHeader { text: "项目"; horizontal-stretch: 3; preferred-width: 0px; min-width: 0px; }
+                        DataTableHeader { text: "当前分支"; width: AppData.narrow ? 96px : (AppData.compact ? 112px : 144px); }
+                        if !AppData.narrow : DataTableHeader { text: "本地 / 远端"; width: 80px; }
+                        if !AppData.narrow : DataTableHeader { text: "未提交"; width: 72px; }
+                        if !AppData.narrow : DataTableHeader { text: "状态"; width: 86px; }
+                        if AppData.window-width >= 1180px : DataTableHeader { text: "最近提交"; horizontal-stretch: 2; preferred-width: 0px; min-width: 0px; }
+                        DataTableHeader { text: "操作"; width: AppData.narrow ? 156px : 164px; }
+                    }
+                }
+
+                for p in AppData.filtered-projects : DataTableRow {
+                    selected: p.id == AppData.selected-project;
+                    row-height: Theme.table-row-height + 4px;
+                    clicked => { root.open-project(p.id); }
+
+                    VerticalLayout {
+                        horizontal-stretch: 3;
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        alignment: center;
+                        spacing: 1px;
+                        HorizontalLayout {
+                            spacing: 5px;
+                            if p.favorite : VerticalLayout {
+                                alignment: center;
+                                Icon { name: "star-fill"; size: Theme.small-icon-size; tint: Theme.warn; }
+                            }
+                            CellText { text: p.name; font-weight: Theme.medium; horizontal-stretch: 1; }
+                        }
+                        CellText {
+                            text: p.path;
+                            mono: true;
+                            color: Theme.t2;
+                            font-size: Theme.caption-size;
+                        }
+                    }
+
+                    VerticalLayout {
+                        width: AppData.narrow ? 96px : (AppData.compact ? 112px : 144px);
+                        alignment: center;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            BranchPill {
+                                branch: p.branch == "" ? "—" : p.branch;
+                                tone: p.branch == "" ? "muted" : "default";
+                            }
+                        }
+                    }
+
+                    if !AppData.narrow : Text {
+                        text: p.local-count + " / " + p.remote-count;
+                        font-family: Theme.mono-for(self.text);
+                        color: Theme.t2;
+                        font-size: Theme.secondary-size;
+                        width: 80px;
+                        vertical-alignment: center;
+                    }
+                    if !AppData.narrow : VerticalLayout {
+                        width: 72px;
+                        alignment: center;
+                        if p.dirty == "-" : Text { text: "—"; color: Theme.t3; font-size: Theme.secondary-size; vertical-alignment: center; }
+                        if p.dirty == "0" : Badge { text: "干净"; tone: "ok"; dot: true; }
+                        if p.dirty != "-" && p.dirty != "0" : Badge { text: "\{p.dirty} 项"; tone: "warn"; dot: true; }
+                    }
+                    if !AppData.narrow : VerticalLayout {
+                        width: 86px;
+                        alignment: center;
+                        Badge {
+                            text: p.status-label;
+                            tone: p.status == "Valid" ? "ok" : (p.status == "PathInvalid" ? "err" : "warn");
+                            dot: p.status != "Valid";
+                        }
+                    }
+                    if AppData.window-width >= 1180px : HorizontalLayout {
+                        horizontal-stretch: 2;
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        spacing: Theme.space-2;
+                        if p.head-oid != "" : VerticalLayout {
+                            alignment: center;
+                            CodeTag { text: p.head-oid; tone: "info"; }
+                        }
+                        CellText {
+                            text: p.last-commit == "" ? "—" : p.last-commit;
+                            color: Theme.t2;
+                            font-size: Theme.secondary-size;
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                        }
+                    }
+
+                    VerticalLayout {
+                        width: AppData.narrow ? 156px : 164px;
+                        alignment: center;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: Theme.space-1;
+                            alignment: center;
+                            GButton {
+                                kind: "icon";
+                                icon-only: true;
+                                icon: p.favorite ? "star-fill" : "star";
+                                tip: p.favorite ? "取消置顶收藏" : "置顶收藏";
+                                clicked => { root.toggle-favorite(p.id); }
+                            }
+                            GButton {
+                                kind: "icon";
+                                icon-only: true;
+                                icon: "refresh";
+                                tip: "刷新此项目";
+                                enabled: !AppData.busy;
+                                clicked => { root.refresh-project(p.id); }
+                            }
+                            GButton {
+                                text: "详情";
+                                kind: "link";
+                                clicked => { root.open-project(p.id); }
+                            }
+                            GButton {
+                                text: AppData.narrow ? "" : "归档";
+                                kind: "ghost";
+                                icon: AppData.narrow ? "archive" : "";
+                                icon-only: AppData.narrow;
+                                tip: "归档项目（保留历史，不删除磁盘文件）";
+                                clicked => { root.archive-project(p.id); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if AppData.filtered-projects.length == 0 : EmptyState {
+                icon: "folder";
+                title: AppData.projects.length == 0 ? "还没有添加任何 Git 项目" : "没有符合当前搜索或筛选条件的项目";
+                description: AppData.projects.length == 0
+                    ? "点击上方「添加项目」选择仓库，或点击「扫描根目录」选择父目录。\n添加后写入本地 SQLite 并自动恢复，此过程不需要联网。"
+                    : "请清空搜索框或切换回「全部」查看。";
+                if AppData.projects.length == 0 : GButton {
+                    text: "添加项目";
+                    kind: "pri";
+                    icon: "plus";
+                    enabled: !AppData.busy && !AppData.folder-picker-open;
+                    clicked => { root.add-project(); }
+                }
+                if AppData.projects.length == 0 : GButton {
+                    text: "扫描根目录";
+                    icon: "search";
+                    enabled: !AppData.busy && !AppData.folder-picker-open;
+                    clicked => { root.scan-root(); }
+                }
+                if AppData.projects.length != 0 : GButton {
+                    text: "清空筛选";
+                    kind: "ghost";
+                    clicked => {
+                        AppData.project-search = "";
+                        AppData.project-filter = 0;
+                        root.filter-changed();
+                    }
+                }
+            }
+        }
+    }
+
+    if AppData.projects.length > 0 : CollapsibleHint {
+        summary: "添加与扫描只读本地仓库身份；移除项目仅归档，绝不删除磁盘文件。";
+        icon: "shield";
+        details: "识别范围：常规仓库、链接 Worktree、裸仓库、子模块。扫描默认递归 4 层并跳过符号链接及构建缓存目录；身份锚定使用卷序列号 + File ID，并保存到本地 SQLite。";
+    }
+}

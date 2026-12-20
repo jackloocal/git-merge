@@ -13,7 +13,7 @@ use std::time::Duration;
 /// 只读子命令白名单（《03》§1.3）。写命令由事务层显式放行，不在此默认集合内。
 pub const READ_ONLY_COMMANDS: &[&str] = &[
     "rev-parse", "status", "symbolic-ref", "for-each-ref", "show-ref", "rev-list",
-    "merge-base", "ls-remote", "branch", "config", "worktree",
+    "merge-base", "ls-remote", "branch", "config", "worktree", "log", "cat-file",
 ];
 
 /// 精确命令白名单：写命令必须逐个显式匹配，禁止模糊放行。
@@ -24,6 +24,30 @@ pub fn command_allowed(sub: &str, read_only: bool) -> bool {
     } else {
         false
     }
+}
+
+/// Find the Git subcommand after supported global options. Values of `-c`, `-C`,
+/// or `--git-dir` are arguments, never subcommands. Reject unknown global options
+/// instead of accidentally authorizing a later positional argument.
+fn subcommand(args: &[OsString]) -> Option<&str> {
+    let mut cursor = 0;
+    while let Some(argument) = args.get(cursor)?.to_str() {
+        if !argument.starts_with('-') {
+            return Some(argument);
+        }
+        if matches!(argument, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env") {
+            if args.get(cursor + 1)?.is_empty() { return None; }
+            cursor += 2;
+        } else if matches!(argument, "--no-optional-locks" | "--no-pager" | "--literal-pathspecs" | "--no-replace-objects")
+            || ["--git-dir=", "--work-tree=", "--namespace=", "--config-env="].iter().any(|p| argument.starts_with(p))
+            || (argument.starts_with("-c") && argument.len() > 2)
+        {
+            cursor += 1;
+        } else {
+            return None;
+        }
+    }
+    None
 }
 
 /// 能力探测结果：每一项都来自对应用内临时夹具仓库的真实执行，不是版本推断。
@@ -325,10 +349,8 @@ impl GitRunner {
         timeout: Duration,
         cancel: Option<&AtomicBool>,
     ) -> Result<RunOutcome> {
-        let sub = args.iter().find(|a| !a.to_string_lossy().starts_with('-'))
-            .map(|a| a.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if sub.is_empty() || !command_allowed(&sub, read_only) {
+        let sub = subcommand(args).unwrap_or_default();
+        if sub.is_empty() || !command_allowed(sub, read_only) {
             return Err(GfmError::GitEnv(format!("子命令未获白名单放行: {sub}")));
         }
         let mut full = base_args(read_only);
@@ -389,8 +411,14 @@ pub fn is_oid(s: &str) -> bool {
 pub fn is_full_branch_ref(s: &str) -> bool {
     if let Some(name) = s.strip_prefix("refs/heads/") {
         !name.is_empty()
+            && !name.starts_with('-')
             && !name.starts_with('/')
             && !name.ends_with('/')
+            && !name.ends_with('.')
+            && name != "@"
+            && !name.contains("@{")
+            && !name.chars().any(|c| c.is_control() || c.is_whitespace())
+            && name.split('/').all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
             && !name.contains("..")
             && !name.contains("//")
             && !name.contains(' ')
@@ -426,6 +454,16 @@ mod tests {
     }
 
     #[test]
+    fn finds_subcommand_after_global_option_values() {
+        let argv = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(subcommand(&argv(&["-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "push", "--porcelain"])), Some("push"));
+        assert_eq!(subcommand(&argv(&["--no-optional-locks", "--git-dir", "D:\\a repo\\.git", "show-ref"])), Some("show-ref"));
+        assert_eq!(subcommand(&argv(&["-cfoo=bar", "--work-tree=D:\\a repo", "status"])), Some("status"));
+        assert_eq!(subcommand(&argv(&["-c"])), None);
+        assert_eq!(subcommand(&argv(&["--unknown-global", "status"])), None);
+    }
+
+    #[test]
     fn oid_and_full_ref_validation() {
         assert!(is_oid(&"a".repeat(40)));
         assert!(!is_oid("abc"));
@@ -433,5 +471,8 @@ mod tests {
         assert!(!is_full_branch_ref("master"));
         assert!(!is_full_branch_ref("refs/heads/..bad"));
         assert!(!is_full_branch_ref("refs/heads/bad name"));
+        for invalid in ["refs/heads/.hidden", "refs/heads/topic.lock", "refs/heads/a/.b", "refs/heads/a@{b", "refs/heads/topic.", "refs/heads/-option", "refs/heads/a\tb", "refs/heads/a\nb"] {
+            assert!(!is_full_branch_ref(invalid), "accepted {invalid:?}");
+        }
     }
 }

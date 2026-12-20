@@ -1,2 +1,7 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Each E2E test starts real Git processes and capability probes. Keep the default
+# test harness below the application's Git budget; callers can override explicitly.
+[env]
+RUST_TEST_THREADS = { value = "2", force = false }

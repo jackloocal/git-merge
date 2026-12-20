@@ -1,0 +1,457 @@
+// 反馈组件：步骤条、运行横幅、终端风格日志、语义 Toast 与居中模态弹窗。
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon, StatusDot, Badge } from "primitives.slint";
+import { GButton } from "buttons.slint";
+
+component StepColumn inherits VerticalLayout {
+    in property <string> label;
+    in property <int> step-index: 0;
+    in property <int> current: -1;
+    in property <bool> failed: false;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    spacing: Theme.space-1 + 2px;
+
+    Rectangle {
+        height: 24px;
+        // 左右连接线
+        if root.step-index > 0 : Rectangle {
+            x: 0px;
+            y: 11px;
+            width: max(0px, parent.width / 2 - 16px);
+            height: 2px;
+            background: root.current >= 0 && root.step-index <= root.current ? (root.step-index < root.current ? Theme.ok : Theme.acc) : Theme.stroke;
+        }
+        if root.step-index < 3 : Rectangle {
+            x: parent.width / 2 + 16px;
+            y: 11px;
+            width: max(0px, parent.width / 2 - 16px);
+            height: 2px;
+            background: root.current >= 0 && root.step-index < root.current ? Theme.ok : Theme.stroke;
+        }
+        Rectangle {
+            x: (parent.width - 24px) / 2;
+            y: 0px;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            border-width: Theme.stroke-width;
+            background:
+                root.failed && root.step-index == root.current ? Theme.err-solid :
+                root.current >= 0 && root.step-index < root.current ? Theme.ok-bg :
+                root.step-index == root.current ? Theme.acc-solid : Theme.bg-subtle;
+            border-color:
+                root.failed && root.step-index == root.current ? Theme.err-solid :
+                root.current >= 0 && root.step-index < root.current ? Theme.ok-border :
+                root.step-index == root.current ? Theme.acc-solid : Theme.stroke-control;
+            if root.failed && root.step-index == root.current : Icon {
+                x: 6px;
+                y: 6px;
+                name: "clear";
+                size: 12px;
+                tint: Theme.on-accent;
+            }
+            if !(root.failed && root.step-index == root.current) && root.current >= 0 && root.step-index < root.current : Icon {
+                x: 6px;
+                y: 6px;
+                name: "check";
+                size: 12px;
+                tint: Theme.ok-fg;
+            }
+            if !(root.failed && root.step-index == root.current) && !(root.current >= 0 && root.step-index < root.current) : Text {
+                text: "\{root.step-index + 1}";
+                color: root.step-index == root.current ? Theme.on-accent : Theme.t3;
+                font-family: Theme.latin-family;
+                font-size: Theme.caption-size;
+                font-weight: Theme.medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    Text {
+        text: root.label;
+        color:
+            root.failed && root.step-index == root.current ? Theme.err-fg :
+            root.step-index == root.current ? Theme.t1 :
+            root.current >= 0 && root.step-index < root.current ? Theme.t2 : Theme.t3;
+        font-family: Theme.family-for(self.text);
+        font-size: Theme.caption-size;
+        font-weight: root.step-index == root.current ? Theme.semibold : Theme.regular;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        min-width: 0px;
+    }
+}
+
+export component Stepper inherits Rectangle {
+    in property <[string]> steps: [];
+    in property <int> current: -1; // 当前步 0 基；>= 4 表示全部完成
+    in property <bool> failed: false;
+    background: transparent;
+    vertical-stretch: 0;
+
+    HorizontalLayout {
+        spacing: 0px;
+        StepColumn {
+            horizontal-stretch: 1;
+            step-index: 0;
+            label: root.steps.length > 0 ? root.steps[0] : "";
+            current: root.current;
+            failed: root.failed;
+        }
+        StepColumn {
+            horizontal-stretch: 1;
+            step-index: 1;
+            label: root.steps.length > 1 ? root.steps[1] : "";
+            current: root.current;
+            failed: root.failed;
+        }
+        StepColumn {
+            horizontal-stretch: 1;
+            step-index: 2;
+            label: root.steps.length > 2 ? root.steps[2] : "";
+            current: root.current;
+            failed: root.failed;
+        }
+        StepColumn {
+            horizontal-stretch: 1;
+            step-index: 3;
+            label: root.steps.length > 3 ? root.steps[3] : "";
+            current: root.current;
+            failed: root.failed;
+        }
+    }
+}
+
+export component MergeRunningBanner inherits Rectangle {
+    in property <int> step: 0;
+    in property <int> total: 0;
+    in property <string> stage: "";
+    callback cancel-clicked();
+
+    border-radius: Theme.radius-card;
+    background: Theme.info-surface;
+    border-width: Theme.stroke-width;
+    border-color: Theme.info-border;
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            VerticalLayout {
+                alignment: center;
+                StatusDot { dot-color: Theme.acc; pulse: true; }
+            }
+            Badge { text: "执行中"; tone: "info"; dot: true; }
+            Text {
+                text: root.stage == "" ? "正在执行合并任务…" : root.stage;
+                color: Theme.t1;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.body-size;
+                font-weight: Theme.medium;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.total > 0 : Text {
+                text: "步骤 \{root.step}/\{root.total}";
+                color: Theme.info-fg;
+                font-family: Theme.mono-for(self.text);
+                font-size: Theme.secondary-size;
+                font-weight: Theme.medium;
+                vertical-alignment: center;
+            }
+            GButton {
+                text: "停止后续";
+                kind: "ghost";
+                icon: "clear";
+                clicked => { root.cancel-clicked(); }
+            }
+        }
+        Rectangle {
+            height: Theme.progress-height;
+            border-radius: Theme.progress-height / 2;
+            background: Theme.stroke-sub;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                height: parent.height;
+                border-radius: Theme.progress-height / 2;
+                background: Theme.acc;
+                width: root.total > 0
+                    ? parent.width * max(0.08, min(1.0, root.step / root.total))
+                    : parent.width * 0.18;
+                animate width { duration: 200ms; }
+            }
+        }
+    }
+}
+
+export component ExecLogPanel inherits Rectangle {
+    in property <string> log-text: "";
+    in property <bool> running: false;
+    in property <bool> result-visible: false;
+    in property <bool> result-ok: true;
+    in property <length> box-height: 160px;
+
+    border-radius: Theme.radius-card;
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke-sub;
+    vertical-stretch: 0;
+    clip: true;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: Theme.space-2;
+            padding-bottom: Theme.space-2;
+            spacing: Theme.space-2;
+            Icon { name: "detail"; size: Theme.icon-size; tint: Theme.t3; }
+            Text {
+                text: "执行日志";
+                color: Theme.t2;
+                font-size: Theme.secondary-size;
+                font-weight: Theme.medium;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Badge {
+                text: root.running ? "运行中" : (!root.result-visible ? "记录" : (root.result-ok ? "成功" : "失败"));
+                tone: root.running ? "info" : (!root.result-visible ? "mut" : (root.result-ok ? "ok" : "err"));
+                dot: root.running;
+            }
+        }
+        Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+        Rectangle {
+            height: root.box-height;
+            background: Theme.bg-log;
+            log-sv := ScrollView {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                content-width: log-sv.visible-width;
+                horizontal-scrollbar-policy: always-off;
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+                    Text {
+                        text: root.log-text == "" ? "等待执行日志…" : root.log-text;
+                        color: root.log-text == "" ? Theme.t3 : Theme.t2;
+                        font-family: Theme.mono-for(self.text);
+                        font-size: Theme.caption-size;
+                        wrap: word-wrap;
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ToastBanner inherits Rectangle {
+    in property <string> message;
+    in property <string> kind: "info"; // ok | warn | err | info
+    callback dismissed();
+
+    height: max(54px, toast-body.preferred-height);
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke;
+    border-radius: Theme.radius-card;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow-strong;
+    clip: true;
+
+    toast-body := HorizontalLayout {
+        Rectangle {
+            width: 4px;
+            background:
+                root.kind == "ok" ? Theme.ok :
+                root.kind == "warn" ? Theme.warn :
+                root.kind == "err" ? Theme.err : Theme.acc;
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            padding: Theme.space-3;
+            spacing: Theme.space-2;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: Theme.radius-control;
+                    background:
+                        root.kind == "ok" ? Theme.ok-bg :
+                        root.kind == "warn" ? Theme.warn-bg :
+                        root.kind == "err" ? Theme.err-bg : Theme.info-bg;
+                    Icon {
+                        x: (parent.width - 14px) / 2;
+                        y: (parent.height - 14px) / 2;
+                        name:
+                            root.kind == "ok" ? "check" :
+                            root.kind == "warn" || root.kind == "err" ? "warn" : "shield";
+                        size: 14px;
+                        tint:
+                            root.kind == "ok" ? Theme.ok-fg :
+                            root.kind == "warn" ? Theme.warn-fg :
+                            root.kind == "err" ? Theme.err-fg : Theme.info-fg;
+                    }
+                }
+            }
+            Text {
+                text: root.message;
+                color: Theme.t1;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.body-size;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                close-ta := TouchArea {
+                    width: 24px;
+                    height: 24px;
+                    mouse-cursor: pointer;
+                    clicked => { root.dismissed(); }
+                    Rectangle {
+                        width: 100%;
+                        height: 100%;
+                        border-radius: Theme.radius-small;
+                        background: close-ta.has-hover ? Theme.bg-hover : transparent;
+                        Icon {
+                            x: (parent.width - 12px) / 2;
+                            y: (parent.height - 12px) / 2;
+                            name: "clear";
+                            size: 12px;
+                            tint: close-ta.has-hover ? Theme.t1 : Theme.t3;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 居中模态弹窗：暗色遮罩吸收点击但不关闭（防止误触），内容与底部操作固定。
+export component ModalDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> tone: "default"; // default | danger
+    in property <string> icon: "shield";
+    in property <string> cancel-label: "取消";
+    in property <string> confirm-label: "确认";
+    in property <string> confirm-kind: "pri";
+    in property <bool> confirm-enabled: true;
+    in property <bool> cancel-enabled: true;
+    in property <bool> show-footer: true;
+    in property <length> dialog-width: 560px;
+    callback cancelled();
+    callback confirmed();
+
+    background: Theme.scrim;
+
+    mask := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clicked => { }
+    }
+
+    dialog-card := Rectangle {
+        width: min(root.dialog-width, root.width - Theme.space-8);
+        height: card-content.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: max(Theme.space-4, (root.height - self.height) / 2);
+        background: Theme.bg-card;
+        border-width: Theme.stroke-width;
+        border-color: root.tone == "danger" ? Theme.err-border : Theme.stroke;
+        border-radius: Theme.radius-modal;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.shadow-strong;
+        clip: true;
+
+        card-content := VerticalLayout {
+            HorizontalLayout {
+                padding-left: Theme.space-5;
+                padding-right: Theme.space-5;
+                padding-top: Theme.space-4;
+                padding-bottom: Theme.space-3;
+                spacing: Theme.space-3;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: Theme.radius-card;
+                        background: root.tone == "danger" ? Theme.err-bg : Theme.info-bg;
+                        border-width: Theme.stroke-width;
+                        border-color: root.tone == "danger" ? Theme.err-border : Theme.info-border;
+                        Icon {
+                            x: (parent.width - 18px) / 2;
+                            y: (parent.height - 18px) / 2;
+                            name: root.icon;
+                            size: 18px;
+                            tint: root.tone == "danger" ? Theme.err-fg : Theme.info-fg;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: root.title;
+                        color: root.tone == "danger" ? Theme.err-fg : Theme.t1;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.section-title-size;
+                        font-weight: Theme.semibold;
+                        wrap: word-wrap;
+                        min-width: 0px;
+                    }
+                }
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            VerticalLayout {
+                padding: Theme.space-5;
+                spacing: Theme.space-3;
+                @children
+            }
+            if root.show-footer : VerticalLayout {
+                Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+                HorizontalLayout {
+                    padding-left: Theme.space-5;
+                    padding-right: Theme.space-5;
+                    padding-top: Theme.space-3;
+                    padding-bottom: Theme.space-3;
+                    spacing: Theme.space-2;
+                    alignment: end;
+                    GButton {
+                        text: root.cancel-label;
+                        enabled: root.cancel-enabled;
+                        clicked => { root.cancelled(); }
+                    }
+                    GButton {
+                        text: root.confirm-label;
+                        kind: root.confirm-kind;
+                        enabled: root.confirm-enabled;
+                        clicked => { root.confirmed(); }
+                    }
+                }
+            }
+        }
+    }
+}

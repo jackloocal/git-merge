@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory};
+use windows::core::{BOOL, PCWSTR};
 
 slint::include_modules!();
 
@@ -142,20 +144,29 @@ fn status_text(status: &crate::model::ProjectStatus) -> &'static str {
     }
 }
 
+/// 已安装字体族检测：查询 DirectWrite 系统字体集合（Slint 1.19 的字体族匹配同样基于它）。
 fn installed_font_family(candidates: &[&'static str]) -> Option<&'static str> {
-    i_slint_common::sharedfontdb::FONT_DB.with_borrow(|db| {
-        candidates.iter().copied().find(|candidate| {
-            db.faces().any(|face| {
-                face.families
-                    .iter()
-                    .any(|(family, _)| family.eq_ignore_ascii_case(candidate))
-            })
-        })
+    // SAFETY: 只调用系统字体集合的只读 COM 方法，不传出任何指针。
+    let collection = unsafe {
+        let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let mut collection = None;
+        factory.GetSystemFontCollection(&mut collection, false).ok()?;
+        collection?
+    };
+    candidates.iter().copied().find(|candidate| {
+        let wide: Vec<u16> = candidate.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut index = 0u32;
+        let mut exists = BOOL(0);
+        matches!(
+            unsafe { collection.FindFamilyName(PCWSTR(wide.as_ptr()), &mut index, &mut exists) },
+            Ok(()) if exists.as_bool()
+        )
     })
 }
 
 fn system_ui_font_family() -> Option<&'static str> {
-    installed_font_family(&["Segoe UI Variable", "Segoe UI"])
+    // DirectWrite 把 Win11 可变字体登记为 Text/Display/Small 三种光学尺寸；正文用 Text。
+    installed_font_family(&["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"])
 }
 
 fn system_cjk_font_family() -> Option<&'static str> {
@@ -169,6 +180,11 @@ fn system_cjk_font_family() -> Option<&'static str> {
         "SimSun",
     ];
     installed_font_family(&CANDIDATES)
+}
+
+/// 等宽字体链：Consolas -> Cascadia Mono -> Courier New；仅使用系统已安装字体。
+fn system_mono_font_family() -> Option<&'static str> {
+    installed_font_family(&["Consolas", "Cascadia Mono", "Courier New"])
 }
 
 fn status_label_zh(status: &crate::model::ProjectStatus) -> &'static str {
@@ -292,6 +308,16 @@ fn apply_project_filter(ui: &AppWindow, views: &[crate::db::ProjectView], select
             || v.row.path_display.to_ascii_lowercase().contains(q.trim())
     }).map(|v| to_project_item(v, selected)).collect();
     ui.set_filtered_projects(slint::ModelRc::new(VecModel::from(filtered)));
+
+    // 总览页独立搜索（不继承项目管理页的「全部/有效/异常」筛选）
+    let oq = ui.get_overview_search().to_string().to_ascii_lowercase();
+    let overview: Vec<ProjectItem> = views.iter().filter(|v| {
+        let q = oq.trim();
+        q.is_empty()
+            || v.row.name.to_ascii_lowercase().contains(q)
+            || v.row.path_display.to_ascii_lowercase().contains(q)
+    }).map(|v| to_project_item(v, selected)).collect();
+    ui.set_overview_projects(slint::ModelRc::new(VecModel::from(overview)));
 }
 
 fn apply_branch_filter(ui: &AppWindow, st: &AppState) {
@@ -449,6 +475,7 @@ fn sync_quick_preset_props(ui: &AppWindow, st: &AppState) {
     let quick = st.merge_selection.lock().unwrap().quick_pair();
     match quick {
         Some((_proj, src, tgt, use_local, _remote_base)) => {
+            ui.set_quick_preset_ready(true);
             ui.set_quick_source_label(SharedString::from(src.short.clone()));
             ui.set_quick_target_label(SharedString::from(tgt.short.clone()));
             let hint = if use_local {
@@ -459,9 +486,10 @@ fn sync_quick_preset_props(ui: &AppWindow, st: &AppState) {
             ui.set_quick_mode_hint(SharedString::from(hint));
         }
         None => {
+            ui.set_quick_preset_ready(false);
             ui.set_quick_source_label(SharedString::from("develop"));
             ui.set_quick_target_label(SharedString::from("master"));
-            ui.set_quick_mode_hint(SharedString::from("未检测到 develop → master/main 预设，可点击「自选分支合并」"));
+            ui.set_quick_mode_hint(SharedString::from("尚未匹配 develop → master/main 预设"));
         }
     }
 }
@@ -679,6 +707,7 @@ thread_local! {
 
 fn show_toast(ui: &AppWindow, msg: &str, is_error: bool) {
     ui.set_toast(SharedString::from(msg));
+    ui.set_toast_kind(SharedString::from(if is_error { "err" } else { "ok" }));
     let weak = ui.as_weak();
     // A new message restarts the deadline, even if the text is identical.
     TOAST_TIMER.with(|timer| {
@@ -899,20 +928,32 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         SelectedRenderer::FemtoVG => Some(latin_family),
         SelectedRenderer::Software => cjk_family,
     };
+    let saved_theme_dark = settings
+        .get("theme")
+        .and_then(|v| v.as_str())
+        .map(|v| v.eq_ignore_ascii_case("dark"))
+        .unwrap_or(false);
+    let mono_family = system_mono_font_family().unwrap_or("Consolas");
     let theme = ui.global::<Theme>();
     theme.set_latin_family(latin_family.into());
     if let Some(family) = cjk_family {
         theme.set_cjk_family(family.into());
     }
+    theme.set_mono_family(mono_family.into());
+    theme.set_dark(saved_theme_dark);
     theme.on_is_latin(|text| text.is_ascii());
+    ui.set_input_theme_mode(if saved_theme_dark { 1 } else { 0 });
+    ui.set_dark_theme(saved_theme_dark);
     if let Some(family) = ui_font_family {
         ui.set_ui_font_family(family.into());
         diag::info("ui", &format!(
-            "界面字体族: {family}，西文与数字: {latin_family}，中文: {}",
-            cjk_family.unwrap_or("系统回退")
+            "界面字体族: {family}，西文与数字: {latin_family}，中文: {}，等宽: {mono_family}，主题: {}",
+            cjk_family.unwrap_or("系统回退"),
+            if saved_theme_dark { "dark" } else { "light" }
         ));
     } else {
         diag::warn("ui", "未找到已安装的 Windows 中文界面字体，软件渲染将使用 Slint 默认字体");
+        diag::info("ui", &format!("等宽字体: {mono_family}，主题: {}", if saved_theme_dark { "dark" } else { "light" }));
     }
     boot_trace("UI 后端与窗口创建", boot_t0);
 
@@ -968,6 +1009,7 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         selected_renderer.display_label(),
         renderer_reason
     )));
+    ui.set_app_renderer_name(SharedString::from(selected_renderer.as_slint_name()));
     ui.set_input_renderer_mode(
         db_renderer_pref.unwrap_or(RendererPreference::Auto).to_ui_index(),
     );
@@ -1078,8 +1120,7 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         let st = state.clone(); let weak = ui.as_weak();
         ui.on_merge_project_chosen(move |index| {
             let Some(ui) = weak.upgrade() else { return };
-            let clamped = index.max(0);
-            let project = usize::try_from(clamped).ok()
+            let project = usize::try_from(index).ok()
                 .and_then(|i| st.merge_selection.lock().unwrap().project_matches.get(i).cloned());
             st.merge_selection.lock().unwrap().project = project.clone();
             // 选中后框内回显项目名；清空过滤词，下拉下次展开列出全部项目。
@@ -1382,9 +1423,27 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         ui.on_archive_project(move |id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let st = st.clone();
-            if service::archive_project(&st.db, id as i64).is_ok() {
-                reload_projects(&ui, &st);
-                toast(&ui, "项目已归档（记录保留，不删除磁盘文件）。");
+            match service::archive_project(&st.db, id as i64) {
+                Ok(()) => {
+                    reload_projects(&ui, &st);
+                    toast(&ui, "项目已归档（记录保留，不删除磁盘文件）。");
+                }
+                Err(error) => error_toast(&ui, &error.to_string()),
+            }
+        });
+    }
+
+    {
+        let st = state.clone();
+        let weak = ui.as_weak();
+        ui.on_toggle_favorite(move |id| {
+            let Some(ui) = weak.upgrade() else { return; };
+            match st.db.write(|c| {
+                c.execute("UPDATE projects SET favorite=1-favorite,updated_at=?2 WHERE id=?1 AND archived_at IS NULL", rusqlite::params![id as i64, now_secs()])?;
+                Ok(())
+            }) {
+                Ok(()) => reload_projects(&ui, &st),
+                Err(error) => error_toast(&ui, &error.to_string()),
             }
         });
     }
@@ -1542,6 +1601,11 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
                     }
                     Err(e) => {
                         let msg = e.to_string();
+                        let unknown = matches!(e, GfmError::EffectUnknown)
+                            || st_job.db.write(|c| Ok(c.query_row(
+                                "SELECT EXISTS(SELECT 1 FROM transactions t WHERE t.kind='merge' AND json_extract(t.detail_json,'$.kind')='push' AND json_extract(t.detail_json,'$.source_tx')=?1 AND (t.remote_effect='Unknown' OR EXISTS(SELECT 1 FROM attempts a WHERE a.tx_id=t.id AND a.launch_state='launched' AND NOT EXISTS(SELECT 1 FROM attempt_outcomes o WHERE o.attempt_id=a.id AND o.is_final=1))))",
+                                [&ctx.tx_id], |r| r.get::<_, bool>(0),
+                            )?)).unwrap_or(true);
                         let cancelled = matches!(e, GfmError::Cancelled)
                             || matches!(e, GfmError::GitCmd { kind: crate::error::GitCmdError::Cancelled, .. });
                         slint::invoke_from_event_loop(move || {
@@ -1552,18 +1616,22 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
                                 let current = st_ui.merge_selection.lock().unwrap().result_generation == res_gen;
                                 if current {
                                     ui.set_merge_running(false);
-                                    ui.set_merge_progress_stage(SharedString::from(if cancelled { "推送已取消" } else { "推送失败" }));
+                                    ui.set_merge_progress_stage(SharedString::from(if unknown { "推送结果未知，等待核验" } else if cancelled { "推送已取消" } else { "推送失败" }));
                                     append_merge_log_line(&ui, &st_ui, &format!("[失败] {msg}"));
-                                    ui.set_can_push_result(true);
-                                    ui.set_result_ok(false);
-                                    ui.set_result_title(SharedString::from(if cancelled {
+                                    ui.set_can_push_result(!unknown);
+                                    ui.set_result_ok(!unknown);
+                                    ui.set_result_title(SharedString::from(if unknown {
+                                        "本地已合并，远端结果未知"
+                                    } else if cancelled {
                                         "本地已合并，推送已取消"
                                     } else {
                                         "本地已合并，推送远端失败"
                                     }));
-                                    ui.set_result_hint(SharedString::from(format!(
-                                        "本地已合并成功，但本次推送远端失败：{msg}\n可检查网络/权限或远端冲突后重新点击「推送远端」。"
-                                    )));
+                                    ui.set_result_hint(SharedString::from(if unknown {
+                                        format!("远端可能已经接收本次请求，已禁用重复推送。请在「操作历史」核对记录，并通过 Git 只读检查远端引用；本地合并与结果锚点保留。\n{msg}")
+                                    } else {
+                                        format!("本地合并结果保留。本次推送未完成：{msg}\n检查网络、权限和远端状态后可重新推送；目标已变化时须重新合并。")
+                                    }));
                                 }
                             }
                         }).ok();
@@ -1738,6 +1806,33 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
         });
     }
 
+    // 回调：主题切换（即时生效、持久化并联动 Windows 标题栏 DWM 颜色）
+    {
+        let st = state.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_theme_changed(move |mode| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let dark = mode == 1;
+            ui.set_input_theme_mode(if dark { 1 } else { 0 });
+            ui.set_dark_theme(dark);
+            ui.global::<Theme>().set_dark(dark);
+            if let Err(error) = st.db.set_setting("theme", serde_json::json!(if dark { "dark" } else { "light" })) {
+                diag::warn("settings", &format!("主题设置写入失败: {error}"));
+            }
+            let weak = ui.as_weak();
+            slint::spawn_local(async move {
+                if let Some(ui) = weak.upgrade() {
+                    let theme = ui.global::<Theme>();
+                    let _ = native_window::refresh_caption_colors(
+                        ui.window(),
+                        theme.get_bg_layer(),
+                        theme.get_t1(),
+                    ).await;
+                }
+            }).ok();
+        });
+    }
+
     // 回调：设置保存
     {
         let st = state.clone();
@@ -1746,10 +1841,15 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
             let Some(ui) = ui_weak.upgrade() else { return };
             let path_in = ui.get_input_git_path().to_string();
             let renderer_pref = RendererPreference::from_ui_index(ui.get_input_renderer_mode());
+            let theme_name = if ui.get_input_theme_mode() == 1 { "dark" } else { "light" };
             let prev_renderer = st.db.settings().ok()
                 .and_then(|s| s.get("renderer").and_then(|v| v.as_str().map(|x| x.to_string())));
-            let _ = st.db.set_setting("git_path", serde_json::json!(path_in));
-            let _ = st.db.set_setting("renderer", serde_json::json!(renderer_pref.as_str()));
+            if let Err(error) = st.db.set_setting("git_path", serde_json::json!(path_in))
+                .and_then(|_| st.db.set_setting("renderer", serde_json::json!(renderer_pref.as_str())))
+                .and_then(|_| st.db.set_setting("theme", serde_json::json!(theme_name))) {
+                error_toast(&ui, &format!("设置未能保存：{error}"));
+                return;
+            }
             diag::info(
                 "settings",
                 &format!("保存设置 git_path={path_in} renderer={}", renderer_pref.as_str()),
@@ -1791,8 +1891,10 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
     // Dispatcher：轮询调度事件；更新 toast / busy。
     let ui_weak = ui.as_weak();
     let poll_state = state.clone();
+    let dispatcher_stop = Arc::new(AtomicBool::new(false));
+    let poll_stop = dispatcher_stop.clone();
     let poll = std::thread::spawn(move || {
-        loop {
+        while !poll_stop.load(Ordering::SeqCst) {
             let event = poll_state.scheduler.lock().ok().and_then(|s| s.poll_outcome());
             match event {
                 Some(outcome) => {
@@ -1829,7 +1931,8 @@ pub fn run_with_options(opts: RunOptions) -> Result<()> {
 
     let run_res = ui.run();
     delete_controller.cancel();
-    drop(poll);
+    dispatcher_stop.store(true, Ordering::SeqCst);
+    let _ = poll.join();
     if let Ok(mut s) = state.scheduler.lock() { s.shutdown(Duration::from_secs(2)); }
 
     match run_res {
@@ -1960,10 +2063,10 @@ fn trigger_add_project(st: Arc<AppState>, ui: &AppWindow, ui_weak: slint::Weak<A
 }
 
 fn trigger_scan_root(st: Arc<AppState>, ui: &AppWindow, ui_weak: slint::Weak<AppWindow>, path_in: String) {
-    submit(st.clone(), ui, "scan", None, move |_| {
+    submit(st.clone(), ui, "scan", None, move |cancel| {
         let g = st.git.lock().map_err(|_| GfmError::Invariant("git mutex poisoned"))?;
         let Some(g) = g.as_ref() else { return Err(GfmError::GitEnv("Git 未检测".into())) };
-        let (_added, msg) = service::scan_root(&st.db, g, &path_in, &st.boot_id)?;
+        let (_added, msg) = service::scan_root(&st.db, g, &path_in, &st.boot_id, cancel)?;
         let ui_weak = ui_weak.clone();
         let st_ui = st.clone();
         slint::invoke_from_event_loop(move || {
@@ -2123,6 +2226,7 @@ fn trigger_single_merge(
                 let local_mode = res.local_mode;
                 let pushed_res = res.pushed.clone();
                 let push_err = res.push_error.clone();
+                let push_unknown = res.push_unknown;
                 let summary = res.summary.clone();
                 let attribution_ok = attribution.clone();
                 let target_clone = target.clone();
@@ -2152,12 +2256,14 @@ fn trigger_single_merge(
                             ui.set_can_push_result(false);
                         } else {
                             let pushed_ok = pushed_res.is_some();
-                            let can_push = local_mode.is_some() && !pushed_ok;
+                            let can_push = local_mode.is_some() && !pushed_ok && !push_unknown;
                             let title = if let Some(pr) = &pushed_res {
                                 match pr.status {
                                     PushStatus::Pushed => format!("合并并推送完成 · {}", r.form.as_str()),
                                     PushStatus::UpToDate => format!("合并完成（远端已是最新） · {}", r.form.as_str()),
                                 }
+                            } else if push_unknown {
+                                format!("本地已合并，远端结果未知 · {}", r.form.as_str())
                             } else if push_err.is_some() {
                                 format!("本地已合并，推送远端失败 · {}", r.form.as_str())
                             } else {
@@ -2169,7 +2275,9 @@ fn trigger_single_merge(
                                     None => format!("准备完成 · {}", r.form.as_str()),
                                 }
                             };
-                            let hint = if let Some(err_msg) = &push_err {
+                            let hint = if push_unknown {
+                                format!("本地分支 {target_clone} 已更新，远端请求结果未知。已禁用重复推送，请先在「操作历史」核对事务和远端引用；结果锚点保留。")
+                            } else if let Some(err_msg) = &push_err {
                                 format!("本地分支 {target_clone} 已更新到 {}，但推送远端失败：{err_msg}\n可排查后点击「推送远端」重试。", r.result_oid)
                             } else if pushed_ok {
                                 summary.clone()
@@ -2178,7 +2286,7 @@ fn trigger_single_merge(
                             };
                             ui.set_merge_progress_stage(SharedString::from(title.clone()));
                             append_merge_log_line(&ui, &st_ui, &format!("[完成] {title} · {summary}"));
-                            ui.set_result_ok(push_err.is_none());
+                            ui.set_result_ok(!push_unknown);
                             ui.set_result_title(SharedString::from(title));
                             ui.set_result_conflicts(SharedString::from(""));
                             ui.set_result_hint(SharedString::from(hint));

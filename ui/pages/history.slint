@@ -1,0 +1,495 @@
+// 10 操作历史与事务四维详情：左为操作流，右为四维状态仪表板。
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Page, TxItem } from "../models.slint";
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, StatusDot, CodeTag, BranchPill, Divider, VDivider } from "../components/primitives.slint";
+import { GButton, SegmentedControl } from "../components/buttons.slint";
+import { SearchBar } from "../components/inputs.slint";
+import { DataTableRow, CellText, HintArea } from "../components/table.slint";
+import { PageHeader, SectionTitle, EmptyState } from "../components/containers.slint";
+
+component DimensionCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> raw: "";
+    in property <string> tone: "mut"; // ok | warn | err | info | mut
+    horizontal-stretch: 1;
+    min-width: 0px;
+    border-radius: Theme.radius-card;
+    border-width: Theme.stroke-width;
+    background:
+        root.tone == "ok" ? Theme.ok-bg :
+        root.tone == "warn" ? Theme.warn-bg :
+        root.tone == "err" ? Theme.err-bg :
+        root.tone == "info" ? Theme.info-bg : Theme.bg-subtle;
+    border-color:
+        root.tone == "ok" ? Theme.ok-border :
+        root.tone == "warn" ? Theme.warn-border :
+        root.tone == "err" ? Theme.err-border :
+        root.tone == "info" ? Theme.info-border : Theme.stroke;
+
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-1;
+        HorizontalLayout {
+            spacing: 6px;
+            StatusDot {
+                dot-color:
+                    root.tone == "ok" ? Theme.ok :
+                    root.tone == "warn" ? Theme.warn :
+                    root.tone == "err" ? Theme.err :
+                    root.tone == "info" ? Theme.info : Theme.t3;
+                size: 6px;
+            }
+            Text {
+                text: root.label;
+                color: Theme.t2;
+                font-size: Theme.caption-size;
+                font-weight: Theme.medium;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+        }
+        Text {
+            text: root.value;
+            color:
+                root.tone == "ok" ? Theme.ok-fg :
+                root.tone == "warn" ? Theme.warn-fg :
+                root.tone == "err" ? Theme.err-fg :
+                root.tone == "info" ? Theme.info-fg : Theme.t1;
+            font-family: Theme.family-for(self.text);
+            font-size: Theme.body-size;
+            font-weight: Theme.semibold;
+            wrap: word-wrap;
+            min-width: 0px;
+        }
+        if root.raw != "" : Text {
+            text: root.raw;
+            color: Theme.t3;
+            font-family: Theme.mono-for(self.text);
+            font-size: Theme.micro-size;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component HistoryStream inherits Rectangle {
+    pure function op-label(v: string) -> string {
+        return v == "merge" ? "单项目合并" :
+               v == "quick_merge" ? "快捷合并" :
+               v == "batch_merge" ? "批量合并" :
+               v == "branch_delete" ? "批量删除（本地）" :
+               v == "remote_branch_delete" ? "批量删除（远端）" :
+               v == "fetch" ? "刷新远端" :
+               v == "push" ? "推送远端" :
+               v == "scan" ? "根目录扫描" :
+               v == "relocate" ? "项目重定位" :
+               v == "recover" ? "恢复核验" : v;
+    }
+    pure function status-label(v: string) -> string {
+        return v == "running" ? "执行中" :
+               v == "success" ? "成功" :
+               v == "failed" ? "失败" :
+               v == "conflict" ? "冲突" :
+               v == "partial" ? "部分成功" :
+               v == "cancelled" ? "已取消" :
+               v == "needs_review" ? "待复核" : v;
+    }
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke;
+    border-radius: Theme.radius-card;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.shadow-color;
+    clip: true;
+    horizontal-stretch: 2;
+    preferred-width: 0px;
+    min-width: 0px;
+
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-3;
+            padding-bottom: Theme.space-3;
+            spacing: Theme.space-2;
+            SectionTitle { text: "历史记录"; horizontal-stretch: 1; }
+            Text {
+                text: "\{AppData.filtered-ops.length} / \{AppData.history-ops.length} 条";
+                color: Theme.t3;
+                font-size: Theme.secondary-size;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+        if AppData.filtered-ops.length > 0 : ListView {
+            height: min(AppData.narrow ? 360px : 560px, max(56px, AppData.filtered-ops.length * 56px));
+            horizontal-scrollbar-policy: always-off;
+            for o[i] in AppData.filtered-ops : DataTableRow {
+                row-height: 56px;
+                selected: i == AppData.selected-op-index;
+                clicked => { AppData.selected-op-index = i; }
+                VerticalLayout {
+                    width: 14px;
+                    alignment: center;
+                    StatusDot {
+                        dot-color:
+                            o.status == "success" ? Theme.ok :
+                            o.status == "conflict" ? Theme.warn : Theme.err;
+                        size: 8px;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: root.op-label(o.op-type) + " · " + o.project;
+                        color: Theme.t1;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.body-size;
+                        font-weight: Theme.medium;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    if o.detail != "" : Text {
+                        text: o.detail;
+                        color: Theme.t3;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.caption-size;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                }
+                Text {
+                    text: "#" + o.id;
+                    font-family: Theme.mono-for(self.text);
+                    color: Theme.t3;
+                    font-size: Theme.caption-size;
+                    width: 54px;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Badge {
+                        text: root.status-label(o.status);
+                        tone: o.status == "success" ? "ok" : (o.status == "conflict" ? "warn" : (o.status == "running" ? "info" : "err"));
+                    }
+                }
+            }
+        }
+
+        if AppData.filtered-ops.length == 0 : VerticalLayout {
+            padding: Theme.space-6;
+            spacing: Theme.space-2;
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Icon { name: "history"; size: 24px; tint: Theme.t3; }
+            }
+            Text {
+                text: AppData.history-ops.length == 0 ? "暂无操作记录" : "没有符合筛选条件的操作";
+                color: Theme.t1;
+                font-size: Theme.body-size;
+                font-weight: Theme.medium;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: AppData.history-ops.length == 0
+                    ? "所有扫描、合并与批次状态会实时落库并在此显示。"
+                    : "请清空搜索框或切换回「全部」查看。";
+                color: Theme.t3;
+                font-size: Theme.secondary-size;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component TxDashboard inherits Rectangle {
+    pure function effect-label(v: string) -> string {
+        return v == "NotDispatched" ? "未发送" :
+               v == "AckAccepted" ? "已确认更新/删除" :
+               v == "AckRejected" ? "已拒绝" :
+               v == "Unknown" ? "结果未知" : v;
+    }
+    pure function observation-label(v: string) -> string {
+        return v == "EqualDesired" ? "当前已达期望" :
+               v == "EqualExpected" ? "当前仍为旧值" :
+               v == "Other" ? "当前为其他值" :
+               v == "Absent" ? "引用当前缺失" :
+               v == "Unreachable" ? "远端不可达" :
+               v == "NotChecked" ? "未观测" : v;
+    }
+    pure function local-label(v: string) -> string {
+        return v == "NotRequested" ? "未请求" :
+               v == "Pending" ? "本地待应用" :
+               v == "Applied" ? "已应用" : v;
+    }
+    pure function cleanup-label(v: string) -> string {
+        return v == "Pending" ? "待清理" :
+               v == "Clean" ? "已清理" :
+               v == "Retained" ? "保留现场" : v;
+    }
+    pure function phase-label(v: string) -> string {
+        return v == "Closed" ? "已结束" :
+               v == "NeedsReview" ? "需核验" :
+               v == "ResultReady" ? "结果已锚定" :
+               v == "EffectReady" ? "效果就绪" :
+               v == "Fetching" ? "Fetch 中" :
+               v == "Computing" ? "计算中" :
+               v == "Cleaning" ? "清理中" :
+               v == "Stopping" ? "停止中" :
+               v == "Recording" ? "记录中" :
+               v == "IntentCommitted" ? "意图已提交" :
+               v == "Checking" ? "检查中" : v;
+    }
+    pure function effect-tone(v: string) -> string {
+        return v == "AckAccepted" ? "ok" :
+               v == "AckRejected" ? "warn" :
+               v == "Unknown" ? "err" : "mut";
+    }
+    pure function obs-tone(v: string) -> string {
+        return v == "EqualDesired" ? "ok" :
+               v == "Unreachable" ? "err" :
+               (v == "Other" || v == "EqualExpected") ? "warn" :
+               (v == "Absent") ? "err" : "mut";
+    }
+    pure function local-tone(v: string) -> string {
+        return v == "Applied" ? "ok" : (v == "Pending" ? "warn" : "mut");
+    }
+    pure function cleanup-tone(v: string) -> string {
+        return v == "Clean" ? "ok" : (v == "Retained" ? "warn" : "info");
+    }
+    pure function phase-tone(v: string) -> string {
+        return v == "Closed" ? "ok" : (v == "NeedsReview" ? "err" : (v == "ReadyToCommit" ? "warn" : "info"));
+    }
+
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke;
+    border-radius: Theme.radius-card;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: Theme.shadow-color;
+    clip: true;
+    horizontal-stretch: 3;
+    preferred-width: 0px;
+    min-width: 0px;
+
+    VerticalLayout {
+        alignment: start;
+        padding: Theme.space-4;
+        spacing: Theme.space-3;
+
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            SectionTitle { text: "事务四维状态"; horizontal-stretch: 1; }
+            Badge { text: "\{AppData.transactions.length} 笔事务"; tone: "mut"; }
+        }
+        Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+        if AppData.transactions.length > 0 : VerticalLayout {
+            spacing: Theme.space-3;
+
+            if AppData.selected-tx-index >= 0 && AppData.selected-tx-index < AppData.transactions.length : VerticalLayout {
+                property <TxItem> selected: AppData.transactions[AppData.selected-tx-index];
+                spacing: Theme.space-2;
+
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    CellText { text: selected.project; horizontal-stretch: 1; }
+                    if selected.target != "" : BranchPill { branch: selected.target; tone: "info"; }
+                    Badge {
+                        text: phase-label(selected.phase);
+                        tone: phase-tone(selected.phase);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    CodeTag { text: selected.id; tone: "mut"; }
+                    if selected.result_ref != "" : CodeTag { text: selected.result_ref; tone: "pur"; }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    DimensionCard {
+                        label: "远端效果";
+                        value: effect-label(selected.effect);
+                        raw: selected.effect;
+                        tone: effect-tone(selected.effect);
+                    }
+                    DimensionCard {
+                        label: "当前远端观测";
+                        value: observation-label(selected.observation);
+                        raw: selected.observation;
+                        tone: obs-tone(selected.observation);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    DimensionCard {
+                        label: "本地应用";
+                        value: local-label(selected.local);
+                        raw: selected.local;
+                        tone: local-tone(selected.local);
+                    }
+                    DimensionCard {
+                        label: "清理状态";
+                        value: cleanup-label(selected.cleanup);
+                        raw: selected.cleanup;
+                        tone: cleanup-tone(selected.cleanup);
+                    }
+                }
+
+                Text {
+                    text: "确认、观测、本地与清理分别记录；观测到期望值不补写确认，未知结果只读核验。";
+                    color: Theme.t3;
+                    font-size: Theme.caption-size;
+                    wrap: word-wrap;
+                }
+            }
+
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Text { text: "全部事务"; color: Theme.t2; font-size: Theme.secondary-size; font-weight: Theme.medium; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "点击某行切换上方四维详情"; color: Theme.t3; font-size: Theme.caption-size; vertical-alignment: center; }
+            }
+
+            ListView {
+                height: min(248px, max(48px, AppData.transactions.length * 48px));
+                horizontal-scrollbar-policy: always-off;
+                for t[idx] in AppData.transactions : DataTableRow {
+                    row-height: 48px;
+                    selected: idx == AppData.selected-tx-index;
+                    clicked => { AppData.selected-tx-index = idx; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: t.project;
+                            color: Theme.t1;
+                            font-family: Theme.family-for(self.text);
+                            font-size: Theme.secondary-size;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                        Text {
+                            text: t.id;
+                            color: Theme.t3;
+                            font-family: Theme.mono-for(self.text);
+                            font-size: Theme.micro-size;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                    }
+                    VerticalLayout {
+                        width: 96px;
+                        alignment: center;
+                        Badge { text: phase-label(t.phase); tone: phase-tone(t.phase); }
+                    }
+                    Text {
+                        text: local-label(t.local);
+                        color: t.local == "Pending" ? Theme.warn-fg : (t.local == "Applied" ? Theme.ok-fg : Theme.t3);
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.caption-size;
+                        width: 86px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: cleanup-label(t.cleanup);
+                        color: t.cleanup == "Retained" ? Theme.warn-fg : Theme.t3;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.caption-size;
+                        width: 68px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        if AppData.transactions.length == 0 : VerticalLayout {
+            padding: Theme.space-6;
+            spacing: Theme.space-2;
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Icon { name: "shield"; size: 24px; tint: Theme.t3; }
+            }
+            Text { text: "暂无事务记录"; color: Theme.t1; font-size: Theme.body-size; font-weight: Theme.medium; horizontal-alignment: center; }
+            Text {
+                text: "执行一次「合并准备」后，事务阶段与四维结果会持久化并显示在这里。";
+                color: Theme.t3;
+                font-size: Theme.secondary-size;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component HistoryPage inherits VerticalLayout {
+    callback navigate(Page);
+    callback filter-changed();
+    vertical-stretch: 0;
+    spacing: Theme.space-4;
+
+    PageHeader {
+        title: "操作历史与执行进度";
+        subtitle: "事务四维状态分别呈现远端效果、当前观测、本地应用与清理状态；任何观测都不会补写确认。";
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        SearchBar {
+            width: AppData.narrow ? 176px : (AppData.compact ? 220px : 272px);
+            text <=> AppData.history-search;
+            search-placeholder: "搜索项目或操作类型…";
+            edited(t) => { root.filter-changed(); }
+        }
+        SegmentedControl {
+            model: ["全部", "成功", "冲突 / 失败"];
+            current: AppData.history-filter;
+            changed(i) => {
+                AppData.history-filter = i;
+                root.filter-changed();
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if !AppData.narrow : Text {
+            text: "\{AppData.filtered-ops.length} / \{AppData.history-ops.length} 条 · \{AppData.transactions.length} 笔事务";
+            color: Theme.t3;
+            font-size: Theme.secondary-size;
+            vertical-alignment: center;
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-4;
+        if !AppData.compact : HorizontalLayout {
+            spacing: Theme.space-4;
+            HistoryStream { horizontal-stretch: 2; max-width: 8192px; }
+            TxDashboard { horizontal-stretch: 3; max-width: 8192px; }
+        }
+        if AppData.compact : VerticalLayout {
+            spacing: Theme.space-4;
+            HistoryStream { horizontal-stretch: 2; max-width: 8192px; }
+            TxDashboard { horizontal-stretch: 3; max-width: 8192px; }
+        }
+    }
+}

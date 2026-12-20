@@ -1,0 +1,502 @@
+// 自绘输入控件：统一 34px 高度、6px 圆角、焦点边框与禁用可读性。
+// ComboSelect 继续使用页内覆盖层（DropdownPanel），绝不改为 PopupWindow，避免 IME/焦点问题。
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "primitives.slint";
+import { HintArea } from "table.slint";
+
+export component TextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <string> prefix-icon: "";
+    in property <bool> clearable: true;
+    in property <bool> enabled: true;
+    in property <bool> invalid: false;
+    callback edited(string);
+    callback accepted();
+    callback cleared();
+
+    height: Theme.input-height;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-control;
+    background: !root.enabled ? Theme.bg-disabled : Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color:
+        !root.enabled ? Theme.stroke :
+        root.invalid ? Theme.err :
+        input.has-focus ? Theme.acc : Theme.stroke-control;
+    animate background, border-color { duration: Theme.motion-fast; }
+
+    HorizontalLayout {
+        padding-left: root.prefix-icon == "" ? Theme.space-3 : Theme.space-2;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-1;
+
+        if root.prefix-icon != "" : VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.prefix-icon;
+                size: Theme.icon-size;
+                tint: input.has-focus ? Theme.acc : Theme.t3;
+            }
+        }
+
+        field := Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+
+            if root.text == "" : Text {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.t3;
+                font-family: Theme.cjk-family;
+                font-size: Theme.body-size;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            input := TextInput {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                enabled: root.enabled;
+                text <=> root.text;
+                color: Theme.t1;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.body-size;
+                single-line: true;
+                vertical-alignment: center;
+                selection-background-color: Theme.acc-solid;
+                selection-foreground-color: Theme.on-accent;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
+            }
+        }
+
+        if root.clearable && root.text != "" : clear-ta := HintArea {
+            enabled: root.enabled;
+            width: 26px;
+            height: parent.height;
+            hint: "清空";
+            mouse-cursor: pointer;
+            clicked => {
+                root.text = "";
+                root.cleared();
+                root.edited("");
+                input.focus();
+            }
+            Rectangle {
+                x: (parent.width - 20px) / 2;
+                y: (parent.height - 20px) / 2;
+                width: 20px;
+                height: 20px;
+                border-radius: Theme.radius-small;
+                background: clear-ta.has-hover ? Theme.bg-hover : transparent;
+                animate background { duration: Theme.motion-fast; }
+                Icon {
+                    x: 5px;
+                    y: 5px;
+                    name: "clear";
+                    size: 10px;
+                    tint: clear-ta.has-hover ? Theme.t1 : Theme.t3;
+                }
+            }
+        }
+    }
+}
+
+export component SearchBar inherits TextField {
+    in property <string> search-placeholder: "搜索…";
+    prefix-icon: "search";
+    placeholder: root.search-placeholder;
+    clearable: true;
+}
+
+// 非编辑选择框：配对页内 DropdownPanel 或页级覆盖层使用。
+export component SelectBox inherits Rectangle {
+    in-out property <string> text;
+    in property <bool> open: false;
+    in property <bool> enabled: true;
+    in property <string> placeholder: "请选择…";
+    in property <string> tip: "";
+    out property <length> panel-anchor-x: touch.absolute-position.x;
+    out property <length> panel-anchor-y: touch.absolute-position.y;
+    callback toggle-open();
+
+    forward-focus: select-focus;
+    accessible-role: combobox;
+    accessible-label: root.placeholder;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.toggle-open(); } }
+
+    height: Theme.input-height;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-control;
+    background: !root.enabled ? Theme.bg-disabled : Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: !root.enabled ? Theme.stroke : (root.open || select-focus.has-focus) ? Theme.acc : Theme.stroke-control;
+    animate background, border-color { duration: Theme.motion-fast; }
+    opacity: root.enabled ? 1.0 : 0.9;
+    clip: true;
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-2;
+        Text {
+            text: root.text == "" ? root.placeholder : root.text;
+            color: root.enabled ? (root.text == "" ? Theme.t3 : Theme.t1) : Theme.text-disabled;
+            font-family: Theme.family-for(self.text);
+            font-size: Theme.body-size;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.open ? "chevron-up" : "chevron-down";
+                size: Theme.small-icon-size;
+                tint: root.enabled ? (touch.has-hover ? Theme.t1 : Theme.t3) : Theme.text-disabled;
+            }
+        }
+    }
+
+    touch := HintArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        hint: root.tip;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => {
+            select-focus.focus();
+            root.toggle-open();
+        }
+    }
+
+    select-focus := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.toggle-open();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// 通用组合选择：单框搜索 + 右侧箭头。选中回显由外部 combo-text 控制；
+// 下拉面板由实例化处按页面结构放置（页级覆盖层或卡内展开），见 DropdownPanel。
+// 输入框内按回车 => accepted：实例化处据此展开下拉（只展开不收起）。
+// 注意：不用 PopupWindow（独立弹层窗口会抢走键盘焦点，连续输入/输入法会丢字符）。
+export component ComboSelect inherits Rectangle {
+    in-out property <string> combo-text;
+    in property <bool> open;
+    in property <bool> enabled: true;
+    in property <string> placeholder: "搜索…";
+    in property <string> tip: "";
+    out property <length> panel-anchor-x: focus-area.absolute-position.x;
+    out property <length> panel-anchor-y: focus-area.absolute-position.y;
+    callback query-edited(string);
+    callback toggle-open();
+    callback accepted();
+
+    height: Theme.input-height;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-control;
+    background: !root.enabled ? Theme.bg-disabled : Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: !root.enabled ? Theme.stroke : (input.has-focus || root.open) ? Theme.acc : Theme.stroke-control;
+    animate background, border-color { duration: Theme.motion-fast; }
+    clip: true;
+    opacity: root.enabled ? 1.0 : 0.9;
+
+    focus-area := HintArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        hint: root.tip;
+        clicked => { input.focus(); }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-1;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+
+            if root.combo-text == "" : Text {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.t3;
+                font-family: Theme.cjk-family;
+                font-size: Theme.body-size;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            input := TextInput {
+                enabled: root.enabled;
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                text <=> root.combo-text;
+                color: Theme.t1;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.body-size;
+                single-line: true;
+                vertical-alignment: center;
+                selection-background-color: Theme.acc-solid;
+                selection-foreground-color: Theme.on-accent;
+                edited => { root.query-edited(self.text); }
+                accepted => { root.accepted(); }
+            }
+            // 关闭态点击输入区：聚焦并立即展开，打开后再由 TextInput 正常接收编辑与光标定位。
+            if !root.open && root.enabled : TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                mouse-cursor: text;
+                clicked => {
+                    input.focus();
+                    root.toggle-open();
+                }
+            }
+        }
+
+        if root.combo-text != "" : clear-ta := HintArea {
+            enabled: root.enabled;
+            width: 24px;
+            height: parent.height;
+            hint: "清空";
+            mouse-cursor: pointer;
+            clicked => {
+                root.combo-text = "";
+                root.query-edited("");
+                input.focus();
+            }
+            Rectangle {
+                x: (parent.width - 18px) / 2;
+                y: (parent.height - 18px) / 2;
+                width: 18px;
+                height: 18px;
+                border-radius: Theme.radius-small;
+                background: clear-ta.has-hover ? Theme.bg-hover : transparent;
+                animate background { duration: Theme.motion-fast; }
+                Icon {
+                    x: 4px;
+                    y: 4px;
+                    name: "clear";
+                    size: 10px;
+                    tint: clear-ta.has-hover ? Theme.t1 : Theme.t3;
+                }
+            }
+        }
+
+        arrow-ta := HintArea {
+            enabled: root.enabled;
+            width: 26px;
+            height: parent.height;
+            hint: root.open ? "收起列表" : "展开列表";
+            mouse-cursor: pointer;
+            clicked => { root.toggle-open(); }
+            Rectangle {
+                x: (parent.width - 20px) / 2;
+                y: (parent.height - 20px) / 2;
+                width: 20px;
+                height: 20px;
+                border-radius: Theme.radius-small;
+                background: arrow-ta.has-hover ? Theme.bg-hover : transparent;
+                animate background { duration: Theme.motion-fast; }
+                Icon {
+                    x: 4px;
+                    y: 4px;
+                    name: root.open ? "chevron-up" : "chevron-down";
+                    size: Theme.small-icon-size;
+                    tint: arrow-ta.has-hover ? Theme.t1 : Theme.t3;
+                }
+            }
+        }
+    }
+}
+
+// 组合选择下拉面板：与 ComboSelect / SelectBox 配对，始终由页面内声明（非 PopupWindow）。
+export component DropdownPanel inherits Rectangle {
+    in property <[string]> options;
+    in property <string> empty-text: "暂无项目，请先在「项目管理」添加";
+    in property <string> selected: "";
+    callback chosen(int);
+
+    background: Theme.bg-card;
+    border-width: Theme.stroke-width;
+    border-color: Theme.stroke;
+    border-radius: Theme.radius-panel;
+    clip: true;
+    vertical-stretch: 0;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow-strong;
+    height: root.options.length == 0
+        ? Theme.nav-height + Theme.space-2
+        : min(8, root.options.length) * Theme.menu-height + Theme.space-2;
+
+    if root.options.length == 0 : Text {
+        text: root.empty-text;
+        color: Theme.t3;
+        font-size: Theme.secondary-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.options.length > 0 : VerticalLayout {
+        padding: Theme.space-1;
+        ListView {
+            horizontal-scrollbar-policy: always-off;
+            for opt[idx] in root.options : row-ta := HintArea {
+                width: 100%;
+                height: Theme.menu-height;
+                hint: option-label.preferred-width > option-label.width ? opt : "";
+                mouse-cursor: pointer;
+                clicked => { root.chosen(idx); }
+                Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    border-radius: Theme.radius-small;
+                    background: opt == root.selected ? Theme.bg-selected : (row-ta.has-hover ? Theme.bg-hover : transparent);
+                    animate background { duration: Theme.motion-fast; }
+                    HorizontalLayout {
+                        padding-left: Theme.space-2;
+                        padding-right: Theme.space-2;
+                        spacing: Theme.space-2;
+                        if opt == root.selected : VerticalLayout {
+                            alignment: center;
+                            Icon { name: "check"; size: Theme.small-icon-size; tint: Theme.acc; }
+                        }
+                        option-label := Text {
+                            text: opt;
+                            font-family: Theme.family-for(opt);
+                            color: opt == root.selected ? Theme.t1 : Theme.t2;
+                            font-size: Theme.body-size;
+                            font-weight: opt == root.selected ? Theme.medium : Theme.regular;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component GCheckBox inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <string> label: "";
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    forward-focus: check-focus;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    height: max(Theme.space-6, row.preferred-height);
+    background: transparent;
+
+    row := HorizontalLayout {
+        spacing: Theme.space-2;
+        VerticalLayout {
+            min-height: Theme.space-6;
+            alignment: center;
+            Rectangle {
+                width: Theme.icon-size;
+                height: Theme.icon-size;
+                border-radius: Theme.radius-small;
+                border-width: Theme.stroke-width;
+                border-color:
+                    !root.enabled ? Theme.stroke :
+                    root.checked || check-focus.has-focus ? Theme.acc : Theme.stroke-check;
+                background:
+                    !root.enabled ? Theme.bg-disabled :
+                    root.checked ? (check-touch.has-hover ? Theme.acc-solid-h : Theme.acc-solid) :
+                    (check-touch.has-hover ? Theme.bg-hover : Theme.bg-card);
+                animate background, border-color { duration: Theme.motion-fast; }
+                if root.checked : Icon {
+                    name: "check";
+                    size: Theme.small-icon-size;
+                    tint: Theme.on-accent;
+                }
+            }
+        }
+        if (root.label != "") : VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            Text {
+                text: root.label;
+                color: root.enabled ? Theme.t1 : Theme.t3;
+                font-family: Theme.cjk-family;
+                font-size: Theme.body-size;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    check-touch := HintArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => {
+            check-focus.focus();
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    check-focus := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}

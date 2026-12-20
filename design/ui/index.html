@@ -49,13 +49,13 @@ footer{max-width:1296px;margin:24px auto 0;color:var(--t2);font-size:14px;line-h
 <body>
 <header class="top">
   <h1>GitFlow Manager · 高保真 UI 设计画廊</h1>
-  <p>Rust + Slint 原生 Windows Git 分支管理工具 · 19 张基线页 + 12 张状态变体，共 31 张自包含 HTML。主画布 1440×900，深色 Fluent 默认，中文界面。</p>
+  <p>Rust + Slint 原生 Windows Git 分支管理工具 · 19 张历史原型 + 12 张状态变体，共 31 张自包含 HTML。主画布 1440×900，中文界面。</p>
   <div class="meta">
     查看约定：<code>index.html</code>（本页）→ 任意 <code>NN-*.html</code>。所有页面均为离线自包含（无外部字体/脚本/图片），单页可直接从本地浏览器打开。<br>
     示例数据：所有页面均为<b>设计稿示例数据</b>，不连接真实仓库、不调用 Git、不写文件；页脚有「示例数据 · 不执行真实 Git」标注。危险操作只在页面内演示冻结计划、验证、确认和取消，不实际派发。<br>
     Git ≥2.25 为只读基线；经典档 ≥2.31、快速档 ≥2.38 且对应夹具通过。远端写入另需验证实际仓库 / 端点 / 传输与接收组合。状态术语严格区分<b>服务器确认</b> / <b>当前远端观测</b> / <b>结果未知</b>。
   </div>
-  <p class="meta">本轮只修订 HTML；现存 PNG 属于先前版本，等待另行导出。</p><div class="legend">
+  <p class="meta">目录中的 31 张 PNG 对应未改动的历史原型，文件摘要可由验证脚本核对。第 20 页是新视觉方向稿，没有对应 PNG。</p><div class="legend">
     <span><i style="background:#3fb950"></i>恢复 / 成功态</span>
     <span><i style="background:#d9a21b"></i>风险 / 部分成功</span>
     <span><i style="background:#f0614f"></i>异常 / 阻断</span>
@@ -64,6 +64,16 @@ footer{max-width:1296px;margin:24px auto 0;color:var(--t2);font-size:14px;line-h
     <span>缩略图为实时 iframe 渲染；单页独立打开为 1440×900</span>
   </div>
 </header>
+
+<h2 class="sec">当前界面方向 <span class="hint">新 Slint 工作台视觉稿；示例数据只用于评审</span></h2>
+<div class="grid">
+  <div class="shot">
+    <div class="bar"><span class="no">20</span><b>现代简洁工作台</b><span class="tag ok">当前方向</span></div>
+    <div class="frame"><iframe loading="lazy" src="20-%E7%8E%B0%E4%BB%A3%E7%AE%80%E6%B4%81%E6%80%BB%E8%A7%88.html" title="现代简洁工作台总览" tabindex="-1"></iframe></div>
+    <div class="desc">浅色中性表面、系统字体、更清晰的导航与仓库状态；仅供视觉参考，示例数据和交互不连接 Git，原生布局以 ui/app.slint 为准。</div>
+    <div class="links"><a class="open" href="20-%E7%8E%B0%E4%BB%A3%E7%AE%80%E6%B4%81%E6%80%BB%E8%A7%88.html">独立打开效果稿</a><a class="open" href="../../ui/app.slint">查看原生实现</a></div>
+  </div>
+</div>
 
 <h2 class="sec">基线 19 页 <span class="hint">评审问题已落到对应页面；08 现为「Prepare 冲突 · 零推送」，19 为「部分确认 · 未知后停止」</span></h2>
 <div class="grid">
@@ -261,7 +271,7 @@ footer{max-width:1296px;margin:24px auto 0;color:var(--t2);font-size:14px;line-h
 
 <footer>
   设计令牌与《docs/06-UI-UX设计规范.md》同源（颜色/字号/圆角/间距为 CSS custom properties）。图标全部为内联 SVG（stroke 风格），无 emoji、无外部资源、无第三方字体。<br>
-  建议的 PNG 命名与状态映射见 <code>README.md</code>；本次仅更新 HTML 与文档，<b>未重新导出或审计 PNG</b>（由主流程验证后统一导出）。
+  01–19 的 PNG 是历史原型画面，SHA-256 与对应 HTML 的映射见 <code>exports/manifest.json</code>，可运行验证脚本核对文件摘要；20 页是新视觉方向稿，没有 PNG。所有原型均不代表 Slint 原生渲染或真实业务状态。
 </footer>
 
 <script>

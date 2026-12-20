@@ -1,0 +1,206 @@
+// 12 重启恢复：租约轮换、批次停发与未知结果只读核验。
+import { Page } from "../models.slint";
+import { AppData } from "../state.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Badge, VDivider } from "../components/primitives.slint";
+import { GButton } from "../components/buttons.slint";
+import { Card, Callout, CollapsibleHint, MetricCard, PageHeader, SectionTitle } from "../components/containers.slint";
+
+export component RecoveryPage inherits VerticalLayout {
+    callback navigate(Page);
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    spacing: Theme.space-4;
+
+    PageHeader {
+        title: "重启恢复机制";
+        subtitle: "严格执行启动租约轮换与中断隔离，绝不静默续发未完结动作。";
+        GButton { text: "操作历史"; icon: "history"; clicked => { root.navigate(Page.History); } }
+        GButton { text: "返回总览"; kind: "ghost"; clicked => { root.navigate(Page.Overview); } }
+    }
+
+    if AppData.banner != "" : Callout {
+        tone: "warn";
+        title: "启动恢复提示";
+        text: AppData.banner;
+    }
+
+    VerticalLayout {
+        spacing: Theme.space-3;
+        if !AppData.narrow : HorizontalLayout {
+            spacing: Theme.space-3;
+
+            Card {
+                horizontal-stretch: 1;
+                max-width: 8192px;
+                min-width: 0px;
+                VerticalLayout {
+                    alignment: start;
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: Theme.radius-control;
+                                background: Theme.info-bg;
+                                border-width: Theme.stroke-width;
+                                border-color: Theme.info-border;
+                                Icon { x: 8px; y: 8px; name: "refresh"; size: Theme.icon-size; tint: Theme.info-fg; }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            SectionTitle { text: "boot_id 租约轮换"; }
+                            Text { text: "启动即隔离"; color: Theme.t3; font-size: Theme.caption-size; }
+                        }
+                        VerticalLayout { alignment: center; Badge { text: "每次启动唯一"; tone: "info"; } }
+                    }
+                    Text {
+                        text: "每次启动写入全新 boot_id，并把旧启动周期遗留租约全部标记为 stale。";
+                        color: Theme.t2;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.body-size;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Card {
+                horizontal-stretch: 1;
+                max-width: 8192px;
+                min-width: 0px;
+                VerticalLayout {
+                    alignment: start;
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: Theme.radius-control;
+                                background: Theme.warn-bg;
+                                border-width: Theme.stroke-width;
+                                border-color: Theme.warn-border;
+                                Icon { x: 8px; y: 8px; name: "shield"; size: Theme.icon-size; tint: Theme.warn-fg; }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            SectionTitle { text: "批次停发与锚点保留"; }
+                            Text { text: "绝不续发原批次"; color: Theme.t3; font-size: Theme.caption-size; }
+                        }
+                        VerticalLayout { alignment: center; Badge { text: "Stopping"; tone: "warn"; } }
+                    }
+                    Text {
+                        text: "在途批次自动置为 Stopping，绝不续发原批次；已锚定的 refs/gfm/result/* 与 Unknown 记录完整保留。";
+                        color: Theme.t2;
+                        font-family: Theme.family-for(self.text);
+                        font-size: Theme.body-size;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        if AppData.narrow : VerticalLayout {
+            spacing: Theme.space-3;
+            Card {
+                vertical-stretch: 0;
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-2;
+                    SectionTitle { text: "boot_id 租约轮换"; }
+                    Text {
+                        text: "每次启动写入全新 boot_id，并把旧启动周期遗留租约全部标记为 stale。";
+                        color: Theme.t2;
+                        font-size: Theme.body-size;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            Card {
+                vertical-stretch: 0;
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-2;
+                    SectionTitle { text: "批次停发与锚点保留"; }
+                    Text {
+                        text: "在途批次自动置为 Stopping，绝不续发原批次；已锚定的 refs/gfm/result/* 与 Unknown 记录完整保留。";
+                        color: Theme.t2;
+                        font-size: Theme.body-size;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+
+    Card {
+        vertical-stretch: 0;
+        VerticalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+            HorizontalLayout {
+                SectionTitle { text: "未知结果与事务状态"; horizontal-stretch: 1; }
+                Badge { text: "只读核验"; tone: "info"; dot: true; }
+            }
+            Rectangle { height: Theme.stroke-width; background: Theme.stroke-sub; }
+            Text {
+                text: "结果未知的原 attempt 只允许只读核验，不自动重发、应用或清理；只读观测到「当前已达期望」也不补写确认。远端效果、当前观测、本地应用与清理状态分别记录，绝不归并为无差别「成功 / 失败」。";
+                color: Theme.t2;
+                font-family: Theme.family-for(self.text);
+                font-size: Theme.body-size;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.space-4;
+                padding-top: Theme.space-1;
+                MetricCard {
+                    horizontal-stretch: 1;
+                    label: "在途 / 未清理事务";
+                    value: "\{AppData.tx-count}";
+                    detail: "启动时保持原证据与锚点";
+                    tone: AppData.tx-count > 0 ? "warn" : "ok";
+                }
+                VerticalLayout {
+                    alignment: center;
+                    VDivider { height: 40px; }
+                }
+                MetricCard {
+                    horizontal-stretch: 1;
+                    label: "历史操作记录";
+                    value: "\{AppData.op-count}";
+                    detail: "可在操作历史核对";
+                }
+                VerticalLayout {
+                    alignment: center;
+                    VDivider { height: 40px; }
+                }
+                MetricCard {
+                    horizontal-stretch: 1;
+                    label: "数据库状态";
+                    value: AppData.db-status;
+                    detail: "直接恢复本地持久化状态";
+                    numeric: false;
+                    tone: "info";
+                }
+            }
+        }
+    }
+
+    CollapsibleHint {
+        summary: "恢复边界：可浏览 ≠ 可写；恢复后仍须通过本次启动的强身份复核与对账。";
+        tone: "warn";
+        icon: "shield";
+        details: "• 项目记录、候选路径、备份与恢复仍可查看；任何写操作必须在本次启动周期内完成 FileIdInfo 强身份复核与 repo_reconciliation 对账。\n• 停止 / 恢复都保留原事务证据和 refs/gfm/* 锚点；未知事务只读观察，不重新派发。\n• 批次记录不会复用原批次；需要继续时创建新计划并重新通过全部门禁。";
+    }
+}

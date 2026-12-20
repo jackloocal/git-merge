@@ -1,0 +1,86 @@
+// 数据模型与页面路由：仅声明类型，不承载业务逻辑。
+// 字段顺序与名称保持与 Rust 侧 `slint::include_modules!()` 生成接口兼容。
+
+export enum Page {
+    Onboarding, Overview, Projects, ProjectDetail, Branches, SingleMerge,
+    QuickMerge, BatchMerge, BatchDelete, History, Settings, Recovery,
+}
+
+export struct ProjectItem {
+    id: int,
+    name: string,
+    path: string,
+    status: string,
+    status-label: string,
+    favorite: bool,
+    branch: string,
+    remote: string,
+    local-count: string,
+    remote-count: string,
+    dirty: string,
+    head-oid: string,
+    last-commit: string,
+    batch-selected: bool,
+}
+
+export struct RootItem {
+    id: int,
+    path: string,
+    depth: string,
+    project-count: string,
+}
+
+export struct TxItem {
+    id: string,
+    project: string,
+    phase: string,
+    effect: string,
+    observation: string,
+    local: string,
+    cleanup: string,
+    target: string,
+    result-ref: string,
+}
+
+export struct BranchItem {
+    name: string,
+    oid: string,
+    kind: string,
+    checked: bool,
+    gone: bool,
+}
+
+export struct OpItem {
+    id: string,
+    project: string,
+    op-type: string,
+    status: string,
+    detail: string,
+}
+
+export struct BatchRowItem {
+    seq: string,
+    project: string,
+    state: string,
+    detail: string,
+}
+
+// 批量删除独立模型，不复用批量合并的成员或分支选择。
+export struct DeleteProjectItem {
+    id: int,
+    name: string,
+    path: string,
+    selected: bool,
+    enabled: bool,
+    status: string,
+}
+
+export struct DeleteRowItem {
+    project: string,
+    ref-name: string,
+    old-oid: string,
+    endpoint: string,
+    status: string,
+    detail: string,
+    tone: string,
+}

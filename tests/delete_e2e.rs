@@ -3,7 +3,7 @@ use gitflow_manager::app::new_boot_id;
 use gitflow_manager::db::Db;
 use gitflow_manager::delete::{DeleteEngine, DeleteProject, DeleteScope};
 use gitflow_manager::git::{self, GitRunner};
-use gitflow_manager::process::{run_managed, RunSpec, STD_TIMEOUT_LOCAL};
+use gitflow_manager::process::{RunSpec, STD_TIMEOUT_LOCAL, run_managed};
 use gitflow_manager::service;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -150,6 +150,23 @@ impl Fixture {
             .code
             == Some(0)
     }
+    fn pre_push_hook(&self, script: &str) {
+        std::fs::write(
+            self.work.join(".git").join("hooks").join("pre-push"),
+            format!("#!/bin/sh\n{script}\n"),
+        )
+        .unwrap();
+    }
+}
+
+fn shell_path(path: &Path) -> String {
+    format!(
+        "'{}'",
+        path.to_str()
+            .unwrap()
+            .replace('\\', "/")
+            .replace('\'', "'\\''")
+    )
 }
 fn run(exe: &Path, dir: &Path, args: &[&str]) -> String {
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
@@ -186,9 +203,11 @@ fn local_candidates_and_delete_leave_unrelated_refs_and_files_untouched() {
             &AtomicBool::new(false),
         )
         .unwrap();
-    assert!(candidates
-        .iter()
-        .any(|c| c.name == "feature/old" && c.project_count == 1));
+    assert!(
+        candidates
+            .iter()
+            .any(|c| c.name == "feature/old" && c.project_count == 1)
+    );
     let untouched = f.oid(&f.work, "untouched");
     let head = f.oid(&f.work, "main");
     let target = f.target(DeleteScope::Local, "feature/old");
@@ -233,6 +252,8 @@ fn local_old_value_change_and_other_worktree_prevent_deletion() {
         &f.work,
         &["branch", "-f", "feature/old", "main"],
     );
+    let replacement = f.oid(&f.work, "feature/old");
+    assert_ne!(replacement, target.expected_old);
     assert_eq!(
         f.engine()
             .execute(&target, &AtomicBool::new(false))
@@ -241,6 +262,7 @@ fn local_old_value_change_and_other_worktree_prevent_deletion() {
         "failed"
     );
     assert!(f.exists(&f.work, "feature/old"));
+    assert_eq!(f.oid(&f.work, "feature/old"), replacement);
     let wt = f.root.join("linked");
     run(
         &f.git.exe,
@@ -248,6 +270,60 @@ fn local_old_value_change_and_other_worktree_prevent_deletion() {
         &["worktree", "add", wt.to_str().unwrap(), "feature/old"],
     );
     assert!(!f.target(DeleteScope::Local, "feature/old").eligible);
+}
+#[test]
+fn local_checkout_after_confirmation_is_blocked_before_launch() {
+    let f = Fixture::new();
+    let target = f.target(DeleteScope::Local, "feature/old");
+    assert!(target.eligible, "{}", target.reason);
+    let linked = f.root.join("checked-out-after-confirmation");
+    run(
+        &f.git.exe,
+        &f.work,
+        &["worktree", "add", linked.to_str().unwrap(), "feature/old"],
+    );
+    let result = f
+        .engine()
+        .execute(&target, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(result.status, "failed", "{}", result.detail);
+    assert!(f.exists(&f.work, "feature/old"));
+    let attempts: i64 =
+        f.db.write(|c| Ok(c.query_row("SELECT count(*) FROM attempts", [], |r| r.get(0))?))
+            .unwrap();
+    assert_eq!(
+        attempts, 0,
+        "checkout rejection must happen before creating an attempt"
+    );
+    assert_eq!(
+        std::fs::read_to_string(linked.join("base.txt")).unwrap(),
+        "base\n"
+    );
+}
+#[test]
+fn local_delete_preserves_branch_configuration_and_unrelated_values() {
+    let f = Fixture::new();
+    run(
+        &f.git.exe,
+        &f.work,
+        &["config", "branch.feature/old.description", "retired branch"],
+    );
+    run(
+        &f.git.exe,
+        &f.work,
+        &["config", "branch.untouched.description", "keep metadata"],
+    );
+    let target = f.target(DeleteScope::Local, "feature/old");
+    assert!(target.eligible, "{}", target.reason);
+    let result = f
+        .engine()
+        .execute(&target, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(result.status, "success", "{}", result.detail);
+    // Ref deletion preserves the historical behavior and leaves branch config intact.
+    let config = run(&f.git.exe, &f.work, &["config", "--local", "--list"]);
+    assert!(config.contains("branch.feature/old.description=retired branch"));
+    assert!(config.contains("branch.untouched.description=keep metadata"));
 }
 #[test]
 fn remote_uses_actual_refs_and_deletes_only_confirmed_ref_with_audit() {
@@ -315,6 +391,87 @@ fn server_rejection_is_failed_and_preserves_remote_ref() {
     assert!(f.exists(&f.remote, "feature/old"));
 }
 #[test]
+fn remote_change_during_push_is_rejected_and_never_deletes_the_new_oid() {
+    let f = Fixture::new();
+    let target = f.target(DeleteScope::Remote, "feature/old");
+    assert!(target.eligible, "{}", target.reason);
+    std::fs::write(f.work.join("base.txt"), "new commit\n").unwrap();
+    run(&f.git.exe, &f.work, &["commit", "-am", "remote advance"]);
+    let next = f.oid(&f.work, "main");
+    // Make the new object available, then advance only the deletion target from
+    // pre-push after receive-pack advertised the frozen old value.
+    run(&f.git.exe, &f.work, &["push", "origin", "main"]);
+    f.pre_push_hook(&format!(
+        "{} --git-dir={} update-ref refs/heads/feature/old {} {}\nexit 0",
+        shell_path(&f.git.exe),
+        shell_path(&f.remote),
+        next,
+        target.expected_old,
+    ));
+    let result = f
+        .engine()
+        .execute(&target, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(result.status, "failed", "{}", result.detail);
+    assert_eq!(f.oid(&f.remote, "feature/old"), next);
+    let effect: String =
+        f.db.write(|c| {
+            Ok(c.query_row(
+                "SELECT remote_effect FROM transactions WHERE kind='delete_remote'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(effect, "AckRejected");
+}
+#[test]
+fn additional_hook_stdout_cannot_be_mistaken_for_exact_delete_acknowledgement() {
+    let f = Fixture::new();
+    let target = f.target(DeleteScope::Remote, "feature/old");
+    assert!(target.eligible, "{}", target.reason);
+    f.pre_push_hook("printf '*\\t:refs/heads/unrelated\\t[new branch]\\n'\nexit 0");
+    let result = f
+        .engine()
+        .execute(&target, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(result.status, "unknown", "{}", result.detail);
+    assert!(!f.exists(&f.remote, "feature/old"));
+    assert!(f.exists(&f.remote, "untouched"));
+    let (effect, phase, receipts): (String, String, i64) = f.db.write(|c| Ok(c.query_row(
+        "SELECT remote_effect,phase,(SELECT count(*) FROM remote_observations WHERE source='push_porcelain') FROM transactions WHERE kind='delete_remote'", [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?)).unwrap();
+    assert_eq!(
+        (effect.as_str(), phase.as_str(), receipts),
+        ("Unknown", "NeedsReview", 0)
+    );
+}
+#[test]
+fn remote_acknowledgement_and_outcome_roll_back_together_on_storage_failure() {
+    let f = Fixture::new();
+    let target = f.target(DeleteScope::Remote, "feature/old");
+    assert!(target.eligible, "{}", target.reason);
+    f.db.write(|c| {
+        c.execute_batch("CREATE TRIGGER reject_delete_ack BEFORE INSERT ON attempt_outcomes WHEN NEW.effect_evidence='porcelain_accepted' BEGIN SELECT RAISE(ABORT,'injected acknowledgement storage failure'); END;")?;
+        Ok(())
+    }).unwrap();
+    let result = f
+        .engine()
+        .execute(&target, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(result.status, "unknown", "{}", result.detail);
+    assert!(!f.exists(&f.remote, "feature/old"));
+    let (effect, phase, receipts, evidence): (String, String, i64, String) = f.db.write(|c| Ok(c.query_row(
+        "SELECT t.remote_effect,t.phase,(SELECT count(*) FROM remote_observations WHERE source='push_porcelain'),o.effect_evidence FROM transactions t JOIN attempts a ON a.tx_id=t.id JOIN attempt_outcomes o ON o.attempt_id=a.id WHERE t.kind='delete_remote'", [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?)).unwrap();
+    assert_eq!(
+        (effect.as_str(), phase.as_str(), receipts, evidence.as_str()),
+        ("Unknown", "NeedsReview", 0, "dispatch_uncertain")
+    );
+}
+#[test]
 fn cancelled_or_changed_identity_does_not_write_refs() {
     let f = Fixture::new();
     let target = f.target(DeleteScope::Local, "feature/old");
@@ -380,9 +537,11 @@ fn candidates_skip_projects_without_selected_remote_and_preflight_explains_them(
             &AtomicBool::new(false),
         )
         .unwrap();
-    assert!(choices
-        .iter()
-        .any(|c| c.name == "feature/old" && c.project_count == 1));
+    assert!(
+        choices
+            .iter()
+            .any(|c| c.name == "feature/old" && c.project_count == 1)
+    );
     let targets = f
         .engine()
         .preflight(

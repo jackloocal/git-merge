@@ -1,0 +1,168 @@
+// 全局界面状态：由 AppWindow 以属性别名暴露给 Rust，页面直接读取/写入。
+// 所有字段保持原 AppWindow 属性名与类型，Rust 绑定 API 不变。
+
+import { Page, ProjectItem, RootItem, TxItem, BranchItem, OpItem, BatchRowItem, DeleteProjectItem, DeleteRowItem } from "models.slint";
+
+export global AppData {
+    in-out property <Page> active-page: Page.Overview;
+
+    // 数据模型
+    in-out property <[ProjectItem]> projects: [];
+    in-out property <[ProjectItem]> filtered-projects: [];
+    in-out property <[RootItem]> roots: [];
+    in-out property <[TxItem]> transactions: [];
+    in-out property <[BranchItem]> branches: [];
+    in-out property <[BranchItem]> filtered-branches: [];
+    in-out property <[OpItem]> history-ops: [];
+    in-out property <[OpItem]> filtered-ops: [];
+    in-out property <[BatchRowItem]> batch-rows: [];
+    in-out property <[string]> project-options: [];
+
+    // 全局状态
+    in-out property <string> git-version: "未检测";
+    in-out property <string> app-version: "";
+    in-out property <bool> git-ok: false;
+    in-out property <string> db-status: "数据库正常 · WAL";
+    in-out property <string> toast: "";
+    in-out property <string> toast-kind: "info"; // ok | warn | err | info
+    in-out property <string> banner: "";
+    in-out property <bool> roots-expanded: false;
+    in-out property <bool> busy: false;
+    in-out property <int> tx-count: 0;
+    in-out property <int> op-count: 0;
+    in-out property <int> valid-project-count: 0;
+    in-out property <int> invalid-project-count: 0;
+
+    // 表单与筛选
+    in-out property <string> input-git-path: "";
+    in-out property <int> input-renderer-mode: 0; // 0=自动, 1=femtovg, 2=software
+    in-out property <int> input-theme-mode: 0;    // 0=浅色, 1=深色
+    in-out property <bool> dark-theme: false;
+    in-out property <string> app-data-dir: "";
+    in-out property <string> app-logs-dir: "";
+    in-out property <string> app-renderer-active: "";
+    in-out property <string> app-renderer-name: "";
+    in-out property <bool> folder-picker-open: false;
+
+    in-out property <string> project-search: "";
+    in-out property <int> project-filter: 0; // 0=全部, 1=有效, 2=异常
+    in-out property <string> overview-search: "";
+    in-out property <[ProjectItem]> overview-projects: [];
+
+    in-out property <string> branch-search: "";
+    in-out property <int> branch-filter: 0;  // 0=全部, 1=本地, 2=远端
+    in-out property <string> history-search: "";
+    in-out property <int> history-filter: 0; // 0=全部, 1=成功, 2=冲突/失败
+    in-out property <int> selected-op-index: 0;
+    in-out property <int> selected-tx-index: 0;
+
+    // 选中的项目（详情 / 分支）
+    in-out property <int> selected-project: -1;
+    in-out property <string> selected-project-name: "未选择项目";
+    in-out property <string> selected-project-path: "";
+    in-out property <string> selected-project-status: "";
+    in-out property <string> selected-project-branch: "";
+    in-out property <string> selected-project-remote: "origin";
+    in-out property <string> selected-project-local-cnt: "-";
+    in-out property <string> selected-project-remote-cnt: "-";
+    in-out property <string> selected-project-dirty: "-";
+    in-out property <string> selected-project-oid: "";
+    in-out property <string> selected-project-commit: "";
+
+    // 合并选择：查询文字不代表已确认的项目或分支。
+    in-out property <string> merge-project-query: "";
+    in-out property <[string]> merge-project-options: [];
+    in-out property <string> merge-project-selected-label: "";
+    in-out property <string> merge-project-combo-text: "";
+    in-out property <bool> merge-project-combo-open: false;
+    in-out property <string> merge-single-source-combo-text: "";
+    in-out property <string> merge-single-target-combo-text: "";
+    in-out property <bool> merge-single-source-open: false;
+    in-out property <bool> merge-single-target-open: false;
+    in-out property <string> merge-source-query: "";
+    in-out property <string> merge-target-query: "";
+    in-out property <[string]> merge-single-source-options: [];
+    in-out property <[string]> merge-single-target-options: [];
+    in-out property <int> merge-single-source-index: -1;
+    in-out property <int> merge-single-target-index: -1;
+    in-out property <string> merge-options-status: "";
+    in-out property <bool> merge-options-loading: false;
+    in-out property <int> merge-project-index: 0;
+    in-out property <bool> merge-remote-baseline: true;
+    in-out property <bool> merge-local-source: false;
+
+    // 批量合并
+    in-out property <[ProjectItem]> batch-projects: [];
+    in-out property <string> batch-project-search: "";
+    in-out property <bool> batch-only-selected: false;
+    in-out property <[string]> batch-source-options: [];
+    in-out property <[string]> batch-target-options: [];
+    in-out property <string> batch-source-query: "";
+    in-out property <string> batch-target-query: "";
+    in-out property <string> batch-source-text: "";
+    in-out property <string> batch-target-text: "";
+    in-out property <bool> batch-source-open: false;
+    in-out property <bool> batch-target-open: false;
+    in-out property <bool> batch-local-source: false;
+    in-out property <bool> batch-remote-baseline: true;
+    in-out property <bool> batch-options-loading: false;
+    in-out property <bool> batch-has-pair: false;
+    in-out property <bool> batch-same-branch: false;
+    in-out property <string> batch-options-status: "勾选项目后加载共同分支。";
+    in-out property <int> batch-project-count: 0;
+    in-out property <string> batch-state: "空闲";
+    in-out property <string> batch-id: "";
+    in-out property <string> batch-summary: "";
+    in-out property <bool> batch-can-freeze: false;
+    in-out property <bool> batch-can-commit: false;
+
+    // 批量删除：输入、候选、冻结预检与执行结果均独立于合并页面。
+    in-out property <[DeleteProjectItem]> delete-projects: [];
+    in-out property <[DeleteRowItem]> delete-rows: [];
+    in-out property <[string]> delete-branch-options: [];
+    in-out property <[string]> delete-remote-options: [];
+    in-out property <int> delete-project-count: 0;
+    in-out property <int> delete-ready-count: 0;
+    in-out property <string> delete-status: "请先勾选项目，再选择待删除分支。";
+    in-out property <bool> delete-loading: false;
+    in-out property <bool> delete-running: false;
+    in-out property <bool> delete-can-review: false;
+    in-out property <bool> delete-can-execute: false;
+    in-out property <string> delete-selected-branch: "";
+    in-out property <int> delete-scope-index: 0;
+    in-out property <int> delete-remote-index: -1;
+    in-out property <string> delete-branch-text: "";
+    in-out property <bool> delete-branch-open: false;
+    in-out property <string> delete-confirm-text: "";
+    in-out property <bool> delete-confirm-open: false;
+
+    // 合并结果与实时进度
+    in-out property <bool> merge-running: false;
+    in-out property <int> merge-progress-step: 0;
+    in-out property <int> merge-progress-total: 0;
+    in-out property <string> merge-progress-stage: "";
+    in-out property <string> merge-exec-log: "";
+    in-out property <bool> result-visible: false;
+    in-out property <string> result-title: "";
+    in-out property <string> result-attribution: "";
+    in-out property <string> result-form: "";
+    in-out property <string> result-oid: "";
+    in-out property <string> result-ref: "";
+    in-out property <string> result-hint: "";
+    in-out property <string> result-conflicts: "";
+    in-out property <bool> result-ok: true;
+
+    // 远端写入门禁提示 & 快捷合并预设
+    in-out property <string> remote-gate-note: "";
+    in-out property <bool> can-push-result: false;
+    in-out property <string> quick-source-label: "develop";
+    in-out property <string> quick-target-label: "master";
+    in-out property <string> quick-mode-hint: "远端源 · origin/develop → origin/master（先 Fetch 再合并）";
+    in-out property <bool> quick-preset-ready: false;
+
+    // 布局断点（由 AppWindow 的宽高驱动）
+    in-out property <length> window-width: 1280px;
+    in-out property <bool> compact: false;      // < 1120px
+    in-out property <bool> narrow: false;       // < 900px
+    in-out property <bool> short-window: false; // < 600px
+}

@@ -11,6 +11,7 @@ const check = (ok, area, message) => { if (!ok) problems.push({ area, message })
 const note = (area, message) => notes.push({ area, message });
 const docs = readdirSync('docs').filter(f => /^\d\d-.+\.md$/.test(f));
 const ui = readdirSync('design/ui').filter(f => /^\d\d[a-z]?-.+\.html$/i.test(f));
+const legacyUi = ui.filter(f => Number.parseInt(f.slice(0,2), 10) < 20);
 const doc = n => read(`docs/${docs.find(f => f.startsWith(n + '-'))}`);
 const idPattern = /\bTC-[A-Z]{1,2}-\d{2}\b/g;
 const ids = text => [...text.matchAll(idPattern)].map(m => m[0]);
@@ -93,7 +94,7 @@ try {
 finally { db.close(); }
 
 const gallery = read('design/ui/index.html');
-check(ui.filter(f => /^\d\d-/.test(f)).length === 19 && ui.length === 31, 'ui', `预期 19 个基线、12 个变体，实际总计 ${ui.length}`);
+check(legacyUi.filter(f => /^\d\d-/.test(f)).length === 19 && legacyUi.length === 31, 'ui', `历史原型应有 19 个基线、12 个变体，实际总计 ${legacyUi.length}`);
 for (const f of [...ui,'index.html']) {
   const html = read(`design/ui/${f}`);
   check(html.includes('data-zcode-design'), 'ui', `${f} 缺设计标记`);
@@ -109,10 +110,10 @@ try {
   check(manifest.width === 1440 && manifest.height === 900 && manifest.dpr === 1, 'png', '清单规格不符');
   const htmls = new Set(manifest.files.map(f => f.html)), pngs = new Set(manifest.files.map(f => f.png));
   check(htmls.size === manifest.files.length && pngs.size === manifest.files.length, 'png', '清单存在重复映射');
-  requireSame(new Set(ui),htmls,'png','HTML 清单');
+  requireSame(new Set(legacyUi),htmls,'png','历史 HTML 清单');
   requireSame(new Set(readdirSync(dir).filter(f => f.endsWith('.png'))),pngs,'png','PNG 清单');
   for (const f of manifest.files) {
-    if (!ui.includes(f.html) || !/^[\w-]+\.png$/.test(f.png)) throw Error('无效映射');
+    if (!legacyUi.includes(f.html) || !/^[\w-]+\.png$/.test(f.png)) throw Error('无效映射');
     const bytes = readFileSync(`${dir}/${f.png}`);
     check(bytes.length >= 24 && bytes.subarray(0,8).toString('hex') === '89504e470d0a1a0a' && bytes.readUInt32BE(16) === 1440 && bytes.readUInt32BE(20) === 900, 'png', `${f.png} 签名或尺寸不符`);
     check(f.htmlSha256 === sha256(readFileSync(`design/ui/${f.html}`)) && f.pngSha256 === sha256(bytes), 'png', `${f.html} → ${f.png} 摘要不匹配；必须重导`);
